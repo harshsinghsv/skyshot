@@ -254,6 +254,12 @@ fn key_page(app: AppHandle, provider: String) -> Res<()> {
 
 fn main() {
     win::dpi_aware();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // GTK won't make a fixed-size window shorter than 200 pixels. It has to start out
+    // resizable, because the setting from here is applied again when the window appears.
+    #[cfg(target_os = "linux")]
+    context.config_mut().app.windows.iter_mut().for_each(|w| w.resizable = true);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_home(app)))
         .plugin(tauri_plugin_opener::init())
@@ -294,12 +300,6 @@ fn main() {
             if let Some(w) = window(app.handle()) {
                 let _ = w.set_visible_on_all_workspaces(true);
             }
-            // GTK won't make a fixed-size window shorter than 200 pixels. With no frame,
-            // there's nothing for the user to drag anyway.
-            #[cfg(target_os = "linux")]
-            if let Some(w) = window(app.handle()) {
-                let _ = w.set_resizable(true);
-            }
             app.manage(Engine::new(Config::load(), rt, move |e| on_event(&h, e)));
 
             let open = MenuItem::with_id(app, "open", "Open SkyShot", true, None::<&str>)?;
@@ -333,7 +333,7 @@ fn main() {
                 let _ = w.hide();
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to start SkyShot");
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]
