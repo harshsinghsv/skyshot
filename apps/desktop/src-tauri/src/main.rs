@@ -76,6 +76,8 @@ fn show_home(app: &AppHandle) {
 }
 
 fn on_event(app: &AppHandle, e: Event) {
+    // The page hears first, so it is already redrawing when the window changes size.
+    let _ = app.emit("engine", &e);
     match &e {
         Event::Started { .. } => {
             shape(app, PILL, true);
@@ -93,7 +95,6 @@ fn on_event(app: &AppHandle, e: Event) {
         Event::Finished { .. } => shape(app, PILL, true),
         _ => {}
     }
-    let _ = app.emit("engine", e);
 }
 
 #[tauri::command]
