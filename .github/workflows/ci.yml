@@ -75,7 +75,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev patchelf xvfb xfwm4 dbus-x11 imagemagick x11-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev patchelf xvfb xfwm4 dbus-x11 imagemagick x11-utils xdotool
       - uses: Swatinem/rust-cache@v2
       - run: npm ci && npx tauri build
         working-directory: apps/desktop
@@ -88,6 +88,7 @@ jobs:
             xfwm4 & xsetroot -solid "#4a6a8a"; sleep 3
             skyshot & app=$!; sleep 12
             import -window root app.png
+            xdotool key --delay 200 o p e n space c a l c; sleep 1; import -window root typed.png
             xwininfo -root -tree | grep -i skyshot
             kill -0 $app'
       - name: Open the app on macOS
@@ -101,4 +102,4 @@ jobs:
         if: always()
         with:
           name: screenshot-${{ runner.os }}
-          path: app.png
+          path: "*.png"

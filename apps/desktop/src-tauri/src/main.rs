@@ -294,6 +294,12 @@ fn main() {
             if let Some(w) = window(app.handle()) {
                 let _ = w.set_visible_on_all_workspaces(true);
             }
+            // GTK won't make a fixed-size window shorter than 200 pixels. With no frame,
+            // there's nothing for the user to drag anyway.
+            #[cfg(target_os = "linux")]
+            if let Some(w) = window(app.handle()) {
+                let _ = w.set_resizable(true);
+            }
             app.manage(Engine::new(Config::load(), rt, move |e| on_event(&h, e)));
 
             let open = MenuItem::with_id(app, "open", "Open SkyShot", true, None::<&str>)?;

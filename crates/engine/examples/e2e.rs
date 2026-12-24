@@ -257,6 +257,8 @@ async fn main() {
     let (s, m) = b.finish().await;
     b.check("stops typing at once", cut.is_some_and(|c| c - t < Duration::from_millis(60)), format!("({:?})", cut.map(|c| c - t)));
     let v = b.control("Edit", "Name").value;
+    let typed: Vec<u64> = b.log.lock().iter().filter_map(|(_, e)| if let Event::Action { ok: true, ms, .. } = e { Some(*ms) } else { None }).collect();
+    println!("  typing banana took {typed:?} ms");
     b.check("follows the new instruction", s == "done" && v == "banana", format!("({s}: {m}, box says {v:?})"));
 
     // Stop.
