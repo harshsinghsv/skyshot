@@ -7,18 +7,34 @@ use anyhow::{bail, Result};
 use super::ffi::*;
 use crate::win::Rect;
 
-type Grab = unsafe extern "C" fn(CGRect, u32, u32, u32) -> Ref;
+type Grab = unsafe extern "C" fn(CGRect, Ref, u32) -> Ref;
+
+/// Everything on screen but the mouse pointer. macOS hides the pointer when a key is pressed,
+/// which would look as if the key had done something.
+fn windows() -> Option<Cf> {
+    let list = Cf(unsafe { CGWindowListCopyWindowInfo(1, 0) }).some()?;
+    let ids: Vec<Ref> = list
+        .list()
+        .iter()
+        .filter(|w| w.get("kCGWindowLayer").number().unwrap_or(0.0) < POINTER_LAYER)
+        .filter_map(|w| Some(w.get("kCGWindowNumber").number()? as usize as Ref))
+        .collect();
+    // The array holds bare numbers, so nothing is to be retained or released.
+    Cf(unsafe { CFArrayCreate(std::ptr::null(), ids.as_ptr(), ids.len() as isize, std::ptr::null()) }).some()
+}
+
+const POINTER_LAYER: f64 = 2_147_483_630.0;
 
 /// Apple hides this call from newer SDKs but still ships it, so it is looked up at run time.
 fn grab(area: Rect) -> Option<Cf> {
-    let f = unsafe { dlsym(RTLD_DEFAULT, c"CGWindowListCreateImage".as_ptr() as _) };
+    let f = unsafe { dlsym(RTLD_DEFAULT, c"CGWindowListCreateImageFromArray".as_ptr() as _) };
     if f.is_null() {
         return None;
     }
     let f: Grab = unsafe { std::mem::transmute::<*mut c_void, Grab>(f) };
     let r = CGRect { origin: CGPoint { x: area.x as f64, y: area.y as f64 }, size: CGSize { w: area.w as f64, h: area.h as f64 } };
-    // Everything on screen, at one pixel per point.
-    Cf(unsafe { f(r, 1, 0, 1 << 4) }).some()
+    // One pixel per point.
+    Cf(unsafe { f(r, windows()?.0, 1 << 4) }).some()
 }
 
 /// Screen area scaled to `w`×`h` as BGRX.
