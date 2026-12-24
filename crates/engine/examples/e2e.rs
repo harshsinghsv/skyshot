@@ -14,7 +14,7 @@ use skyshot_engine::{win, Config, Engine, Event};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-type Requests = Arc<Mutex<Vec<Value>>>;
+type Requests = Arc<Mutex<Vec<(Instant, Value)>>>;
 
 /// Number of the control whose line contains `needle`.
 fn id(screen: &str, needle: &str) -> u32 {
@@ -87,7 +87,7 @@ async fn serve(l: TcpListener, seen: Requests) {
                     continue;
                 }
                 let req: Value = serde_json::from_slice(&buf[h + 4..h + 4 + len]).unwrap();
-                seen.lock().push(req.clone());
+                seen.lock().push((Instant::now(), req.clone()));
                 // Reject an option, as real models do, so the retry path is covered too.
                 if req.get("reasoning_effort").is_some() {
                     let b = r#"{"error":{"message":"Unsupported parameter: reasoning_effort"}}"#;
@@ -231,6 +231,10 @@ async fn main() {
     let first = b.until(8, |e| matches!(e, Event::Action { n: 1, .. })).await;
     let (s, m) = b.finish().await;
     let end = t.elapsed();
+    println!("  requests at {:?}", seen.lock().iter().map(|(at, _)| *at - t).collect::<Vec<_>>());
+    for (at, e) in b.log.lock().iter() {
+        println!("  {:>6} ms {}", (*at - t).as_millis(), format!("{e:?}").chars().take(110).collect::<String>());
+    }
     b.check("finishes", s == "done" && m == "Greeted Ada.", format!("({s}: {m})"));
     let first = first.map_or(Duration::MAX, |f| f - t);
     b.check("first action lands before the reply ends", first < Duration::from_millis(1100), format!("(first {first:?}, whole task {end:?}, of which 1.2 s is scripted model time)"));
@@ -239,8 +243,8 @@ async fn main() {
     let st = b.control("Text", "Status").name;
     b.check("clicked the right button", st.contains("Greet Ada"), format!("({st:?})"));
     let n = seen.lock().len();
-    b.check("dropped the unsupported option and retried", n >= 2 && seen.lock().last().unwrap().get("reasoning_effort").is_none(), format!("({n} requests)"));
-    let has_image = seen.lock().last().unwrap()["messages"][1]["content"][1]["image_url"].is_object();
+    b.check("dropped the unsupported option and retried", n >= 2 && seen.lock().last().unwrap().1.get("reasoning_effort").is_none(), format!("({n} requests)"));
+    let has_image = seen.lock().last().unwrap().1["messages"][1]["content"][1]["image_url"].is_object();
     b.check("sent a screenshot", has_image, "");
 
     // Interrupting mid-keystroke redirects the same run.

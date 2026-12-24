@@ -8,7 +8,9 @@ use std::time::Instant;
 use skyshot_engine::{action::StreamParser, capture, eyes::Eyes, reflex, win};
 
 fn time<T>(name: &str, n: usize, mut f: impl FnMut() -> T) {
+    let t = Instant::now();
     let _ = f();
+    let first = t.elapsed().as_secs_f64() * 1000.0;
     let mut ms: Vec<f64> = (0..n)
         .map(|_| {
             let t = Instant::now();
@@ -17,7 +19,7 @@ fn time<T>(name: &str, n: usize, mut f: impl FnMut() -> T) {
         })
         .collect();
     ms.sort_by(f64::total_cmp);
-    println!("{name:<44} median {:>8.3} ms   p95 {:>8.3} ms", ms[n / 2], ms[(n * 95 / 100).min(n - 1)]);
+    println!("{name:<44} median {:>8.3} ms   p95 {:>8.3} ms   first {first:>8.3} ms", ms[n / 2], ms[(n * 95 / 100).min(n - 1)]);
 }
 
 fn main() {
@@ -32,6 +34,7 @@ fn main() {
     time("Read the control list", 30, || eyes.snap(vec![w.hwnd], area, false).map(|e| e.len()));
     time("Find the front window", 30, win::foreground_hwnd);
     time("Check permissions", 30, || skyshot_engine::sys::ready().is_ok());
+    time("Look up an API key", 10, || skyshot_engine::config::key("custom"));
     time("Recognise an instant command", 200, || reflex::plan("open notepad").is_some());
     time("Parse one streamed action", 200, || StreamParser::default().feed(r#"{"a":"type","e":4,"t":"hello world","enter":true}"#));
 }
