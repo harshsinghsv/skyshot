@@ -55,3 +55,50 @@ jobs:
         working-directory: apps/desktop
       - run: cargo check -p skyshot --locked
         if: ${{ !cancelled() }}
+
+  # Builds the real installers and opens the app, to see that it starts.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev patchelf xvfb xfwm4 dbus-x11 imagemagick x11-utils
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci && npx tauri build
+        working-directory: apps/desktop
+      - run: find target/release/bundle -maxdepth 2 -type f -o -maxdepth 2 -name "*.app" | xargs ls -ld
+      - name: Open the app on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            xfwm4 & xsetroot -solid "#4a6a8a"; sleep 3
+            skyshot & app=$!; sleep 12
+            import -window root app.png
+            xwininfo -root -tree | grep -i skyshot
+            kill -0 $app'
+      - name: Open the app on macOS
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep target/release/bundle/macos/SkyShot.app
+          open target/release/bundle/macos/SkyShot.app; sleep 12
+          screencapture -x app.png
+          pgrep -x skyshot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot-${{ runner.os }}
+          path: app.png

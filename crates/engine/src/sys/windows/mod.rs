@@ -16,6 +16,11 @@ pub fn ready() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether looking at the screen now is allowed and won't bring up a prompt.
+pub fn permitted() -> bool {
+    ready().is_ok()
+}
+
 pub fn settings_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("SkyShot")
 }

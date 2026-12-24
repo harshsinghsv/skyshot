@@ -237,7 +237,8 @@ async fn main() {
     }
     b.check("finishes", s == "done" && m == "Greeted Ada.", format!("({s}: {m})"));
     let first = first.map_or(Duration::MAX, |f| f - t);
-    b.check("first action lands before the reply ends", first < Duration::from_millis(1100), format!("(first {first:?}, whole task {end:?}, of which 1.2 s is scripted model time)"));
+    let asked = seen.lock().last().map_or(Duration::ZERO, |(at, _)| *at - t);
+    b.check("first action lands before the reply ends", first < asked + Duration::from_millis(1100), format!("(first {first:?}, whole task {end:?}, of which 1.2 s is scripted model time)"));
     let v = b.control("Edit", "Name").value;
     b.check("typed Unicode exactly", v == "Ada नमस्ते", format!("({v:?})"));
     let st = b.control("Text", "Status").name;

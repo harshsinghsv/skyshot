@@ -14,6 +14,11 @@ pub const SELECT_ALL: &str = "cmd+a";
 pub const EXAMPLES: (&str, &str) = ("cmd+s", "Notes");
 pub const KEY_STORE: &str = "the macOS Keychain";
 
+/// Whether both permissions are given, without asking for them.
+pub fn permitted() -> bool {
+    unsafe { AXIsProcessTrusted() != 0 && CGPreflightScreenCaptureAccess() }
+}
+
 /// Whether the system lets SkyShot work. The error is shown to the user.
 pub fn ready() -> Result<(), String> {
     unsafe {

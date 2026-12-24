@@ -128,6 +128,15 @@ impl Engine {
 
     pub fn prewarm(&self) {
         let c = self.config();
+        let me = self.clone();
+        std::thread::spawn(move || {
+            // Never before the user has allowed it, or macOS would show its prompts at launch.
+            if sys::permitted() {
+                let area = win::display_of(win::foreground_hwnd());
+                let _ = capture::shot(area, SHOT_WIDTH);
+                me.0.eyes.focused();
+            }
+        });
         self.0.rt.spawn(async move {
             if let Ok(m) = c.model() {
                 provider::prewarm(&m.base).await;

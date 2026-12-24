@@ -26,6 +26,11 @@ pub fn ready() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether looking at the screen now is allowed and won't bring up a prompt.
+pub fn permitted() -> bool {
+    ready().is_ok()
+}
+
 pub fn settings_dir() -> std::path::PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
     var("XDG_CONFIG_HOME").unwrap_or_else(|| var("HOME").unwrap_or_default().join(".config")).join("skyshot")
