@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev xvfb xfwm4 dbus-x11 at-spi2-core python3-gi gir1.2-gtk-3.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p skyshot-engine --locked
-      - run: cargo build -p skyshot-engine --example e2e --locked
+      - run: cargo build -p skyshot-engine --examples --release --locked
         if: ${{ !cancelled() }}
 
       # Real mouse, keyboard and screen reading, with a scripted model.
@@ -41,11 +41,14 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
             xfwm4 --compositor=off & sleep 3
-            target/debug/examples/e2e'
+            target/release/examples/e2e; r=$?
+            python3 crates/engine/examples/target.py & sleep 3; target/release/examples/bench; exit $r'
       - name: End-to-end on macOS
         if: runner.os == 'macOS' && !cancelled()
         timeout-minutes: 5
-        run: target/debug/examples/e2e
+        run: |
+          r=0; target/release/examples/e2e || r=$?
+          swift crates/engine/examples/target.swift & sleep 8; target/release/examples/bench; kill %1; exit $r
 
       - run: npm ci && npm run build
         if: ${{ !cancelled() }}

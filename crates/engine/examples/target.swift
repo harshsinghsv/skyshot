@@ -4,6 +4,16 @@ import AppKit
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 
+// On a Mac, Cmd+A works only because the Edit menu has it.
+let menu = NSMenu()
+for title in ["App", "Edit"] {
+    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    item.submenu = NSMenu(title: title)
+    menu.addItem(item)
+}
+menu.items[1].submenu!.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+app.mainMenu = menu
+
 let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 620, height: 380), styleMask: [.titled, .closable], backing: .buffered, defer: false)
 window.title = "SkyShot Test Target"

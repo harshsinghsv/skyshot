@@ -30,6 +30,8 @@ fn main() {
     time("Screenshot, scaled to 1280 px JPEG", 30, || capture::shot(area, 1280).map(|s| s.jpeg_b64.len()).ok());
     time("Change detection", 30, || capture::thumb(area).is_some());
     time("Read the control list", 30, || eyes.snap(vec![w.hwnd], area, false).map(|e| e.len()));
+    time("Find the front window", 30, win::foreground_hwnd);
+    time("Check permissions", 30, || skyshot_engine::sys::ready().is_ok());
     time("Recognise an instant command", 200, || reflex::plan("open notepad").is_some());
     time("Parse one streamed action", 200, || StreamParser::default().feed(r#"{"a":"type","e":4,"t":"hello world","enter":true}"#));
 }
