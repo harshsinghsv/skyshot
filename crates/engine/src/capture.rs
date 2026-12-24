@@ -77,6 +77,19 @@ impl Thumb {
         inside > 0 || outside > 32
     }
 
+    /// Whether the only difference is as small and thin as a text cursor.
+    pub fn just_a_caret(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
+        let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10).map(|(i, _)| (i as i32 % TW, i as i32 / TW));
+        let (mut n, mut left, mut right, mut top, mut bottom) = (0, TW, 0, TH, 0);
+        for (x, y) in cells {
+            let at = (area.x + (x * 2 + 1) * area.w / (TW * 2), area.y + (y * 2 + 1) * area.h / (TH * 2));
+            if focus.is_none_or(|f| f.contains(at.0, at.1)) {
+                (n, left, right, top, bottom) = (n + 1, left.min(x), right.max(x), top.min(y), bottom.max(y));
+            }
+        }
+        n > 0 && right - left <= 1 && bottom - top <= 5
+    }
+
     /// Share of cells that differ, 0.0 to 1.0.
     pub fn diff(&self, o: &Thumb) -> f32 {
         let n = self.0.iter().zip(&o.0).filter(|(a, b)| a.abs_diff(**b) > 10).count();
@@ -102,6 +115,9 @@ mod tests {
         assert!(!with(&[(2, 2), (3, 2), (150, 98)]).moved_on(&blank, area, window));
         assert!(with(&[(60, 45)]).moved_on(&blank, area, window));
         assert!(with(&[(2, 2)]).moved_on(&blank, area, None));
+        let caret = with(&[(60, 45), (60, 46), (60, 47), (2, 2)]);
+        assert!(caret.just_a_caret(&blank, area, window));
+        assert!(!with(&[(60, 45), (64, 45)]).just_a_caret(&blank, area, window));
         let menu: Vec<_> = (0..50).map(|i| (i % 10, i / 10)).collect();
         assert!(with(&menu).moved_on(&blank, area, window));
     }

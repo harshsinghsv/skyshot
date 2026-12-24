@@ -286,9 +286,14 @@ async fn main() {
     b.check("won't type into a password field", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
 
     // "Done" is not believed when nothing happened.
-    b.start("press the dud").await;
-    let (s, m) = b.finish().await;
-    b.check("double-checks a claim of success when the screen didn't change", s == "done" && m == "checked", format!("({s}: {m})"));
+    // Several times over, so a blinking text cursor gets its chance to fool it.
+    let mut fooled = 0;
+    for _ in 0..5 {
+        b.start("press the dud").await;
+        let (s, m) = b.finish().await;
+        fooled += (s != "done" || m != "checked") as u32;
+    }
+    b.check("double-checks a claim of success when the screen didn't change", fooled == 0, format!("(fooled {fooled} of 5 times)"));
 
     println!("\n{}", if b.failures == 0 { "All good.".into() } else { format!("{} failed", b.failures) });
     let failed = b.failures > 0;

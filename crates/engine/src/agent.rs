@@ -525,6 +525,11 @@ impl Engine {
                 let elsewhere = front != 0 && !win::is_own(front) && was.is_some_and(|(h, _)| h != front);
                 let changed = elsewhere || b.moved_on(&before, area, was.map(|(_, r)| r));
                 let ms = t0.elapsed().as_millis();
+                // A blinking text cursor is not a result. It goes back by itself, so give it the time to.
+                if changed && !elsewhere && ms < 1100 && b.just_a_caret(&before, area, was.map(|(_, r)| r)) {
+                    last = now;
+                    continue;
+                }
                 if (still >= 2 && changed) || (still >= 2 && ms > 450) || ms > 1500 {
                     return changed;
                 }
