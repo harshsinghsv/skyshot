@@ -77,6 +77,12 @@ impl Thumb {
         inside > 0 || outside > 32
     }
 
+    /// Which cells differ, for finding out why something counted as a change.
+    pub fn cells(&self, o: &Thumb) -> Vec<(i32, i32, u8, u8)> {
+        let differ = self.0.iter().zip(&o.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10);
+        differ.map(|(i, (a, b))| (i as i32 % TW, i as i32 / TW, *b, *a)).take(40).collect()
+    }
+
     /// Whether the only difference is as small and thin as a text cursor.
     pub fn just_a_caret(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
         let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10).map(|(i, _)| (i as i32 % TW, i as i32 / TW));

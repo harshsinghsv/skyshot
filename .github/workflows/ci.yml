@@ -46,6 +46,8 @@ jobs:
       - name: End-to-end on macOS
         if: runner.os == 'macOS' && !cancelled()
         timeout-minutes: 5
+        env:
+          SKYSHOT_DEBUG: "1"
         run: |
           r=0; target/release/examples/e2e || r=$?
           swift crates/engine/examples/target.swift & sleep 8; target/release/examples/bench; kill %1; exit $r
