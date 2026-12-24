@@ -29,10 +29,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p skyshot-engine --locked
       - run: cargo build -p skyshot-engine --example e2e --locked
+        if: ${{ !cancelled() }}
 
       # Real mouse, keyboard and screen reading, with a scripted model.
       - name: End-to-end on Linux
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         timeout-minutes: 5
         env:
           GTK_MODULES: gail:atk-bridge
@@ -42,10 +43,12 @@ jobs:
             xfwm4 --compositor=off & sleep 3
             target/debug/examples/e2e'
       - name: End-to-end on macOS
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         timeout-minutes: 5
         run: target/debug/examples/e2e
 
       - run: npm ci && npm run build
+        if: ${{ !cancelled() }}
         working-directory: apps/desktop
       - run: cargo check -p skyshot --locked
+        if: ${{ !cancelled() }}

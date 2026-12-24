@@ -242,10 +242,10 @@ mod tests {
 
     #[test]
     fn simple_things_are_instant() {
-        assert_eq!(plan("Hey SkyShot, please open Notepad."), Some(vec![Action::Open { app: "Notepad".into() }]));
+        assert_eq!(plan("Hey SkyShot, please open Downloads."), Some(vec![Action::Open { app: "Downloads".into() }]));
         assert_eq!(plan("go to youtube"), Some(vec![Action::Url { u: "https://www.youtube.com".into() }]));
         assert_eq!(plan("Undo that!"), Some(vec![Action::Key { k: if cfg!(target_os = "macos") { "cmd+z" } else { "ctrl+z" }.into() }]));
-        assert_eq!(plan("open notepad and type \"Hello There\"").unwrap().len(), 2);
+        assert_eq!(plan("open downloads and type \"Hello There\"").unwrap().len(), 2);
     }
 
     #[test]
