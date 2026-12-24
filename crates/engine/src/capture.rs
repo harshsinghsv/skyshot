@@ -69,12 +69,25 @@ impl Thumb {
         let (mut inside, mut outside) = (0, 0);
         for (i, (a, b)) in self.0.iter().zip(&before.0).enumerate() {
             if a.abs_diff(*b) > 10 {
-                let (cx, cy) = (i as i32 % TW, i as i32 / TW);
-                let (x, y) = (area.x + (cx * 2 + 1) * area.w / (TW * 2), area.y + (cy * 2 + 1) * area.h / (TH * 2));
+                let (x, y) = Self::at(i, area);
                 if focus.is_none_or(|f| f.contains(x, y)) { inside += 1 } else { outside += 1 }
             }
         }
         inside > 0 || outside > 32
+    }
+
+    /// Whether something in `window` differs that isn't in `field`.
+    pub fn moved_beyond(&self, before: &Thumb, area: Rect, window: Option<Rect>, field: Rect) -> bool {
+        self.0.iter().zip(&before.0).enumerate().any(|(i, (a, b))| {
+            let (x, y) = Self::at(i, area);
+            a.abs_diff(*b) > 10 && !field.contains(x, y) && window.is_none_or(|w| w.contains(x, y))
+        })
+    }
+
+    /// Where a cell is on screen.
+    fn at(i: usize, area: Rect) -> (i32, i32) {
+        let (cx, cy) = (i as i32 % TW, i as i32 / TW);
+        (area.x + (cx * 2 + 1) * area.w / (TW * 2), area.y + (cy * 2 + 1) * area.h / (TH * 2))
     }
 
     /// Which cells differ, for finding out why something counted as a change.
@@ -85,10 +98,10 @@ impl Thumb {
 
     /// Whether the only difference is as small and thin as a text cursor.
     pub fn just_a_caret(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
-        let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10).map(|(i, _)| (i as i32 % TW, i as i32 / TW));
+        let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10).map(|(i, _)| i);
         let (mut n, mut left, mut right, mut top, mut bottom) = (0, TW, 0, TH, 0);
-        for (x, y) in cells {
-            let at = (area.x + (x * 2 + 1) * area.w / (TW * 2), area.y + (y * 2 + 1) * area.h / (TH * 2));
+        for i in cells {
+            let (at, x, y) = (Self::at(i, area), i as i32 % TW, i as i32 / TW);
             if focus.is_none_or(|f| f.contains(at.0, at.1)) {
                 (n, left, right, top, bottom) = (n + 1, left.min(x), right.max(x), top.min(y), bottom.max(y));
             }

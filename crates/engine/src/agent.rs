@@ -508,6 +508,8 @@ impl Engine {
         let before = before.clone();
         let gate = self.0.gate.clone();
         let epoch = run.epoch;
+        let me = self.clone();
+        let field = run.view.els.iter().find(|e| e.focused && matches!(e.kind.as_str(), "Edit" | "Document" | "ComboBox")).cloned();
         tokio::task::spawn_blocking(move || {
             let Some(before) = before else { return true };
             let t0 = Instant::now();
@@ -528,10 +530,12 @@ impl Engine {
                 if std::env::var_os("SKYSHOT_DEBUG").is_some() {
                     eprintln!("    {ms} ms: changed {changed}, front {front} (was {was:?}), cells {:?}", b.cells(&before));
                 }
-                // A blinking text cursor is not a result. It goes back by itself, so give it the time to.
-                if changed && !elsewhere && ms < 1100 && b.just_a_caret(&before, area, was.map(|(_, r)| r)) {
-                    last = now;
-                    continue;
+                // A text cursor coming or going is not a result, unless the text changed too.
+                if still >= 2 && changed && !elsewhere {
+                    if let Some(f) = field.as_ref().filter(|f| b.just_a_caret(&before, area, Some(f.rect)) && !b.moved_beyond(&before, area, was.map(|(_, r)| r), f.rect)) {
+                        let text = me.0.eyes.typed().map(|t| clip(&t, 100));
+                        return text.is_some_and(|t| t != f.value && t != f.name);
+                    }
                 }
                 if (still >= 2 && changed) || (still >= 2 && ms > 450) || ms > 1500 {
                     return changed;

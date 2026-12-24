@@ -39,6 +39,7 @@ enum Req {
     Locate { id: u32, tx: Sender<Option<Located>> },
     At { x: i32, y: i32, tx: Sender<Option<El>> },
     Holds { text: String, tx: Sender<Option<bool>> },
+    Typed { tx: Sender<Option<String>> },
     Focused { tx: Sender<Option<El>> },
 }
 
@@ -86,6 +87,9 @@ impl Eyes {
                             let value = eyes.typed().filter(|v| !v.is_empty());
                             let _ = tx.send(value.map(|v| letters(&v).contains(&letters(&text))));
                         }
+                        Req::Typed { tx } => {
+                            let _ = tx.send(eyes.typed());
+                        }
                         Req::Focused { tx } => {
                             let _ = tx.send(eyes.focused().map(El::short));
                         }
@@ -122,6 +126,11 @@ impl Eyes {
     /// apps add their own spacing and punctuation. `None` if it can't be read.
     pub fn holds(&self, text: &str) -> Option<bool> {
         self.ask(300, |tx| Req::Holds { text: text.into(), tx }).flatten()
+    }
+
+    /// What the focused field says now. `None` if it isn't a field, or can't be read.
+    pub fn typed(&self) -> Option<String> {
+        self.ask(300, |tx| Req::Typed { tx }).flatten()
     }
 
     pub fn focused(&self) -> Option<El> {
