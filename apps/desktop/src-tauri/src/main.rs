@@ -13,9 +13,11 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 const HOTKEY: &str = "ctrl+shift+space";
-const HOME: (f64, f64) = (760.0, 600.0);
-const PILL: (f64, f64) = (560.0, 76.0);
-const ASK: (f64, f64) = (560.0, 172.0);
+const HOME: (f64, f64) = (590.0, 84.0);
+const LISTEN: (f64, f64) = (208.0, 124.0);
+const PANEL: (f64, f64) = (760.0, 600.0);
+const PILL: (f64, f64) = (438.0, 198.0);
+const ASK: (f64, f64) = (438.0, 282.0);
 
 type Res<T> = Result<T, String>;
 
@@ -37,7 +39,7 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
-/// Sizes the window and keeps it anchored: home is centred, the status bar sits at the bottom.
+/// Keep the prompt centered and the floating controls near the top of the desktop.
 fn shape(app: &AppHandle, size: (f64, f64), compact: bool) {
     let Some(w) = window(app) else { return };
     let was = app.state::<Compact>().0.swap(compact, SeqCst);
@@ -57,7 +59,7 @@ fn shape(app: &AppHandle, size: (f64, f64), compact: bool) {
         _ => {
             let x = area.position.x + (area.size.width as i32 - pw) / 2;
             let free = area.size.height as i32 - ph;
-            PhysicalPosition::new(x, area.position.y + if compact { free - (18.0 * s) as i32 } else { free / 2 })
+            PhysicalPosition::new(x, area.position.y + if compact || size == LISTEN { (18.0 * s) as i32 } else { free / 2 })
         }
     };
     let _ = w.set_size(LogicalSize::new(size.0, size.1));
@@ -92,7 +94,8 @@ fn on_event(app: &AppHandle, e: Event) {
                 shape(app, PILL, true);
             }
         }
-        Event::Finished { .. } => shape(app, PILL, true),
+        // A reply of more than two lines needs the taller window.
+        Event::Finished { message, .. } => shape(app, if message.chars().count() > 90 { ASK } else { PILL }, true),
         _ => {}
     }
 }
@@ -194,6 +197,41 @@ fn steering(app: AppHandle, on: bool) {
 }
 
 #[tauri::command]
+fn home_layout(app: AppHandle, panel: bool, picker: bool, notice: bool, listening: bool) {
+    if app.state::<Compact>().0.load(SeqCst) {
+        return;
+    }
+    let size = if listening {
+        LISTEN
+    } else if panel {
+        PANEL
+    } else if picker {
+        (HOME.0, 458.0)
+    } else if notice {
+        (HOME.0, HOME.1 + 74.0)
+    } else {
+        HOME
+    };
+    let Some(w) = window(&app) else { return };
+    let Ok(scale) = w.scale_factor() else { return };
+    let Ok(old) = w.outer_size() else { return };
+    // Keep the prompt in place when its menu opens. Recenter only for full panels.
+    if (old.width as f64 / scale - size.0).abs() > 1.0 {
+        shape(&app, size, false);
+    } else if (old.height as f64 / scale - size.1).abs() > 1.0 {
+        let _ = w.set_size(LogicalSize::new(size.0, size.1));
+        if let (Ok(Some(m)), Ok(pos)) = (w.current_monitor(), w.outer_position()) {
+            let area = m.work_area();
+            let bottom = area.position.y + area.size.height as i32;
+            let y = (bottom - (size.1 * scale).ceil() as i32).max(area.position.y);
+            if pos.y > y {
+                let _ = w.set_position(PhysicalPosition::new(pos.x, y));
+            }
+        }
+    }
+}
+
+#[tauri::command]
 fn home(app: AppHandle) {
     show_home(&app);
 }
@@ -236,7 +274,7 @@ fn main() {
         )
         .manage(Compact(AtomicBool::new(false)))
         .invoke_handler(tauri::generate_handler![
-            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, home, hide, key_page
+            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, home, home_layout, hide, key_page
         ])
         .setup(|app| {
             let h = app.handle().clone();

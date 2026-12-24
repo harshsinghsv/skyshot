@@ -65,6 +65,8 @@ export const api = {
   forget: () => invoke<void>("forget"),
   steering: (on: boolean) => invoke<void>("steering", { on }),
   home: () => invoke<void>("home"),
+  homeLayout: (panel: boolean, picker: boolean, notice: boolean, listening: boolean) =>
+    invoke<void>("home_layout", { panel, picker, notice, listening }),
   hide: () => invoke<void>("hide"),
   keyPage: (provider: string) => invoke<void>("key_page", { provider }),
   onEngine: (f: (e: EngineEvent) => void) => listen<EngineEvent>("engine", (e) => f(e.payload)),

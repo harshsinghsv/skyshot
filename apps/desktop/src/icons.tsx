@@ -1,4 +1,5 @@
 const paths = {
+  wave: "M3 10v4M7.5 6v12M12 2.5v19M16.5 7v10M21 10v4",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4",
   send: "M12 19V5M6 11l6-6 6 6",
   stop: "M7 7h10v10H7z",
@@ -18,16 +19,6 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: num
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={paths[name]} fill={name === "stop" || name === "play" ? "currentColor" : "none"} />
-    </svg>
-  );
-}
-
-export function Mark({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2l1.6 4.2L12 5.2l-1.6 1z" fill="currentColor" />
-      <path d="M6 15a6 6 0 0 1 12 0z" fill="var(--sun)" />
-      <path d="M3 17.6h18M6.5 21h11" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }

@@ -9,14 +9,14 @@ A fast desktop agent for Windows that works your mouse and keyboard, with any AI
 [![CI](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml/badge.svg)](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<img src="docs/home.jpg" width="640" alt="SkyShot's home window, with a model picker at the top and a box asking What should I do?">
+<img src="docs/home.jpg" width="640" alt="SkyShot's floating prompt bar, asking What can I do for you?">
 
 </div>
 
-Tell SkyShot what you want by typing or talking. It reads the screen, clicks and types until the job is finished, and shows what it's doing in a small bar. Talk over it, or grab the mouse, and it gives way.
+Tell SkyShot what you want by typing or talking. It reads the screen, clicks and types until the job is finished, and shows what it's doing in a small floating pill. Talk over it, or grab the mouse, and it gives way.
 
 - **Acts while the model is still writing.** Each action runs the moment it arrives, not when the reply ends.
-- **Works with any model.** Anthropic, OpenAI, Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek, Ollama, LM Studio, or any OpenAI-compatible server. Switch from the menu at the top.
+- **Works with any model.** Anthropic, OpenAI, Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek, Ollama, LM Studio, or any OpenAI-compatible server. Switch from the menu in the prompt bar.
 - **Knows when you're interrupting.** Speak and it holds still. Correct it and it drops the old plan. Move the mouse and it waits.
 - **Does, rather than narrates.** No running commentary. You get one short line at the end.
 - **Asks before anything risky.** Paying, sending, deleting and terminal commands need your OK.
@@ -32,13 +32,13 @@ npm install
 npm run tauri dev
 ```
 
-Choose **Connect a model**, paste a key, and pick a model. Then try "Open Notepad".
+Choose **Connect**, paste a key, and pick a model. Then try "Open Notepad".
 
 To build an installer, run `npm run tauri build`.
 
 ## Using it
 
-<img src="docs/bar.jpg" width="560" alt="The status bar while SkyShot works, with buttons to talk, type, pause and stop">
+<img src="docs/bar.jpg" width="440" alt="The status pill while SkyShot works, with buttons to talk, type, pause and stop">
 
 | You want to | Do this |
 | --- | --- |
@@ -109,7 +109,7 @@ The interface is React; everything else is one Rust process, with no background 
 
 ## Safety and privacy
 
-<img src="docs/approval.jpg" width="560" alt="SkyShot asking for approval before clicking Send, with Don't and Allow buttons">
+<img src="docs/approval.jpg" width="440" alt="SkyShot asking for approval before clicking Send, with Don't and Allow buttons">
 
 - **Approvals are code, not a prompt**, so text on a web page can't talk SkyShot out of asking. They match button names and known terminals, which means an unusual or unlabelled button can slip through. Watch it when the stakes are high.
 - **Password fields** are never typed into.

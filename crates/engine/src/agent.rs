@@ -263,11 +263,24 @@ impl Engine {
         run.view.win = win::foreground();
         let last = list.len();
         for (i, a) in list.into_iter().enumerate() {
+            // Let the user finish with the mouse, but don't type into a window they switched to.
+            if !matches!(a, Action::Open { .. } | Action::Url { .. }) && self.0.gate.yielding() {
+                let was = win::foreground_hwnd();
+                self.emit(Event::State { state: "yielded" });
+                while self.0.gate.yielding() && !self.0.gate.stopped() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                if win::foreground_hwnd() != was && !self.0.gate.stopped() {
+                    return ("stopped", "You switched windows, so I stopped there.".into());
+                }
+            }
             let (note, flow) = self.perform(&a, run).await;
             match flow {
                 Flow::Next => {}
                 Flow::End(s, m) => return (s, m),
-                Flow::Relook => return (if self.0.gate.stopped() { "stopped" } else { "failed" }, note),
+                Flow::Relook if self.0.gate.stopped() => return ("stopped", String::new()),
+                Flow::Relook if self.0.gate.yielding() => return ("stopped", "You took the mouse, so I stopped there.".into()),
+                Flow::Relook => return ("failed", note),
             }
             if i + 1 < last {
                 run.view.win = win::foreground();
@@ -674,7 +687,11 @@ impl Engine {
         let gate = &*self.0.gate;
         let hands = Hands { gate, epoch };
         let bad = |s: String| HandError::Bad(s);
-        gate.check(epoch)?;
+        if matches!(a, Action::Open { .. } | Action::Url { .. } | Action::Wait { .. }) {
+            gate.check_hands_free(epoch)?;
+        } else {
+            gate.check(epoch)?;
+        }
         if let Some((x, y)) = at {
             if win::dodge(x, y) {
                 gate.sleep(30, epoch)?;
@@ -727,7 +744,7 @@ impl Engine {
                 apps::open_url(u, browser.as_deref()).map_err(bad)?;
                 let t0 = Instant::now();
                 while t0.elapsed() < Duration::from_secs(4) && win::foreground().map(|w| (w.hwnd, w.title)) == before {
-                    gate.sleep(30, epoch)?;
+                    gate.sleep_hands_free(30, epoch)?;
                 }
             }
             Action::Switch { w } => {
@@ -739,7 +756,7 @@ impl Engine {
                 }
                 gate.sleep(60, epoch)?;
             }
-            Action::Wait { ms } => gate.sleep(ms.unwrap_or(500).min(10_000), epoch)?,
+            Action::Wait { ms } => gate.sleep_hands_free(ms.unwrap_or(500).min(10_000), epoch)?,
             _ => {}
         }
         Ok(String::new())
@@ -750,13 +767,13 @@ impl Engine {
         let gate = &*self.0.gate;
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(6) {
-            gate.sleep(25, epoch)?;
+            gate.sleep_hands_free(25, epoch)?;
             let now = win::foreground_hwnd();
             if now != 0 && now != before && !win::is_own(now) && win::info(now).is_some_and(|w| !w.title.is_empty()) {
                 // Focus lands a beat after the window does.
                 let t1 = Instant::now();
                 while t1.elapsed() < Duration::from_millis(700) {
-                    gate.sleep(30, epoch)?;
+                    gate.sleep_hands_free(30, epoch)?;
                     if self.0.eyes.focused().is_some_and(|e| matches!(e.kind.as_str(), "Edit" | "Document")) {
                         break;
                     }

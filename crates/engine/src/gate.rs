@@ -85,6 +85,15 @@ impl Gate {
 
     /// Called between every keystroke chunk and mouse step. Blocks while held.
     pub fn check(&self, epoch: u64) -> Result<(), Halt> {
+        self.clear(epoch, true)
+    }
+
+    /// For steps that don't touch the mouse or keyboard, so the user is free to use them.
+    pub fn check_hands_free(&self, epoch: u64) -> Result<(), Halt> {
+        self.clear(epoch, false)
+    }
+
+    fn clear(&self, epoch: u64, hands: bool) -> Result<(), Halt> {
         loop {
             if self.stopped() {
                 return Err(Halt::Stopped);
@@ -92,7 +101,7 @@ impl Gate {
             if self.epoch() != epoch {
                 return Err(Halt::Redirected);
             }
-            if self.yielding() {
+            if hands && self.yielding() {
                 return Err(Halt::UserTookOver);
             }
             if !self.held() {
@@ -103,9 +112,17 @@ impl Gate {
     }
 
     pub fn sleep(&self, ms: u64, epoch: u64) -> Result<(), Halt> {
+        self.rest(ms, epoch, true)
+    }
+
+    pub fn sleep_hands_free(&self, ms: u64, epoch: u64) -> Result<(), Halt> {
+        self.rest(ms, epoch, false)
+    }
+
+    fn rest(&self, ms: u64, epoch: u64, hands: bool) -> Result<(), Halt> {
         let end = Instant::now() + Duration::from_millis(ms);
         loop {
-            self.check(epoch)?;
+            self.clear(epoch, hands)?;
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(());
@@ -149,6 +166,7 @@ mod tests {
         g.arm();
         g.user_input();
         assert_eq!(g.check(g.epoch()), Err(Halt::UserTookOver));
+        assert_eq!(g.sleep_hands_free(5, g.epoch()), Ok(()), "waiting for a window doesn't need the mouse");
         g.set_paused(false);
         assert_eq!(g.check(g.epoch()), Ok(()));
     }
