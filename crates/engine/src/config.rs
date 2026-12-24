@@ -1,5 +1,5 @@
 //! Settings live in %APPDATA%\SkyShot\settings.json. API keys never do: they go in
-//! Windows Credential Manager.
+//! the system's own key store.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::provider::{preset, Effort, Model, PRESETS};
+use crate::provider::{is_local, preset, Effort, Model, PRESETS};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,15 +48,17 @@ impl Default for Config {
 
 fn path() -> PathBuf {
     let base = std::env::var_os("SKYSHOT_CONFIG_DIR").map(PathBuf::from);
-    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("SkyShot")).join("settings.json")
+    base.unwrap_or_else(crate::sys::settings_dir).join("settings.json")
 }
 
-fn entry(provider: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new("SkyShot", provider).ok()
+/// Runs `f` on a key's slot in the system's own key store. On its own thread, because the
+/// Linux store can't be used from inside an async task.
+fn slot<T: Send>(provider: &str, f: impl FnOnce(keyring::Entry) -> T + Send) -> Option<T> {
+    std::thread::scope(|s| s.spawn(|| keyring::Entry::new("SkyShot", provider).ok().map(f)).join().ok().flatten())
 }
 
 pub fn key(provider: &str) -> String {
-    if let Some(k) = entry(provider).and_then(|e| e.get_password().ok()).filter(|k| !k.is_empty()) {
+    if let Some(k) = slot(provider, |e| e.get_password().ok()).flatten().filter(|k| !k.is_empty()) {
         return k;
     }
     preset(provider).filter(|p| !p.env.is_empty()).and_then(|p| std::env::var(p.env).ok()).unwrap_or_default()
@@ -66,14 +68,36 @@ pub fn set_key(provider: &str, value: &str) -> Result<()> {
     if preset(provider).is_none() {
         bail!("unknown provider");
     }
-    let Some(e) = entry(provider) else { bail!("Windows Credential Manager isn't available") };
     let value = value.trim();
-    if value.is_empty() {
-        let _ = e.delete_credential();
-    } else {
-        e.set_password(value)?;
+    let done = slot(provider, |e| {
+        if value.is_empty() {
+            let _ = e.delete_credential();
+            return Ok(());
+        }
+        e.set_password(value)
+    });
+    match done {
+        Some(Ok(())) => Ok(()),
+        _ => bail!("Couldn't use {} to save the key.", crate::sys::KEY_STORE),
     }
-    Ok(())
+}
+
+/// Accepts an address the way people paste it: no scheme, no `/v1`, or the full request URL.
+fn tidy_base(raw: &str, add_v1: bool) -> Result<String> {
+    let mut b = raw.trim().trim_end_matches('/').to_string();
+    if !b.contains("://") {
+        b = format!("{}://{b}", if is_local(&format!("http://{b}")) { "http" } else { "https" });
+    }
+    if !b.starts_with("https://") && !b.starts_with("http://") {
+        bail!("The endpoint address must start with http:// or https://");
+    }
+    for tail in ["/chat/completions", "/models"] {
+        b.truncate(b.strip_suffix(tail).unwrap_or(&b).len());
+    }
+    if add_v1 && b.matches('/').count() == 2 {
+        b.push_str("/v1");
+    }
+    Ok(b)
 }
 
 impl Config {
@@ -100,14 +124,12 @@ impl Config {
         if base.is_empty() {
             bail!("Add the address of your custom endpoint in Settings.");
         }
-        if !base.starts_with("https://") && !base.starts_with("http://") {
-            bail!("The endpoint address must start with http:// or https://");
-        }
+        let base = tidy_base(base, p.local)?;
         let key = key(provider);
         if key.is_empty() && !p.local {
             bail!("Add your {} key in Settings.", p.name);
         }
-        Ok(Model { provider: provider.into(), wire: p.wire, base: base.into(), key, name: String::new() })
+        Ok(Model { provider: provider.into(), wire: p.wire, base, key, name: String::new() })
     }
 
     pub fn model(&self) -> Result<Model> {
@@ -136,5 +158,20 @@ impl Config {
             bail!("Choose a speech model in Settings.");
         }
         Ok(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_work_however_they_are_pasted() {
+        let t = |s: &str| tidy_base(s, true).unwrap();
+        assert_eq!(t(" localhost:11434/ "), "http://localhost:11434/v1");
+        assert_eq!(t("192.168.1.9:1234"), "http://192.168.1.9:1234/v1");
+        assert_eq!(t("api.example.com/openai/v1/chat/completions"), "https://api.example.com/openai/v1");
+        assert_eq!(t("https://api.example.com/v3"), "https://api.example.com/v3");
+        assert!(tidy_base("ftp://x", true).is_err());
     }
 }

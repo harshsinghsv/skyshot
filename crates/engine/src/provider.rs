@@ -86,10 +86,11 @@ pub struct Model {
 }
 
 impl Model {
-    /// Gemini and Qwen are trained to point on a 0-1000 grid; the rest use image pixels.
+    /// Gemini, GLM and Qwen are trained to point on a 0-1000 grid; the rest use image
+    /// pixels, and so did Qwen before version 3.
     pub fn grid(&self) -> bool {
         let n = self.name.to_lowercase();
-        self.wire == Wire::Gemini || n.contains("gemini") || n.contains("qwen")
+        self.wire == Wire::Gemini || n.contains("gemini") || n.contains("glm") || n.contains("qwen") && !n.contains("qwen2")
     }
 }
 
@@ -107,10 +108,26 @@ pub struct Msg {
     pub image: Option<String>,
 }
 
-pub fn http() -> &'static reqwest::Client {
-    static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(|| {
-        reqwest::Client::builder()
+/// This computer or the local network, which a system proxy usually can't reach.
+pub fn is_local(url: &str) -> bool {
+    let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("");
+    if host.starts_with("[::1]") {
+        return true;
+    }
+    let host = host.split(':').next().unwrap_or("").to_lowercase();
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_private() || (ip.octets()[0] == 100 && ip.octets()[1] & 0xC0 == 64),
+        Err(_) => host == "localhost" || host.ends_with(".local"),
+    }
+}
+
+pub fn http(url: &str) -> &'static reqwest::Client {
+    static NEAR: OnceLock<reqwest::Client> = OnceLock::new();
+    static FAR: OnceLock<reqwest::Client> = OnceLock::new();
+    let near = is_local(url);
+    (if near { &NEAR } else { &FAR }).get_or_init(|| {
+        let b = reqwest::Client::builder();
+        if near { b.no_proxy() } else { b }
             .connect_timeout(Duration::from_secs(8))
             .read_timeout(Duration::from_secs(90))
             .pool_idle_timeout(Duration::from_secs(300))
@@ -124,7 +141,7 @@ pub fn http() -> &'static reqwest::Client {
 /// Opens the TLS connection early, so the first token isn't waiting on a handshake.
 pub async fn prewarm(base: &str) {
     if !base.is_empty() {
-        let _ = http().head(base).timeout(Duration::from_secs(5)).send().await;
+        let _ = http(base).head(base).timeout(Duration::from_secs(5)).send().await;
     }
 }
 
@@ -134,6 +151,7 @@ struct Quirks {
     effort_idx: usize,
     old_max_tokens: bool,
     no_images: bool,
+    no_max: bool,
 }
 
 fn quirks() -> &'static Mutex<HashMap<String, Quirks>> {
@@ -178,7 +196,9 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
                 });
             }
             let mut b = json!({"model": m.name, "messages": list, "stream": true});
-            b[if q.old_max_tokens { "max_tokens" } else { "max_completion_tokens" }] = json!(8192);
+            if !q.no_max {
+                b[if q.old_max_tokens { "max_tokens" } else { "max_completion_tokens" }] = json!(8192);
+            }
             if let Some(e) = effort {
                 b["reasoning_effort"] = e.clone();
             }
@@ -269,61 +289,100 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
     };
 
     let mut transient = 0;
-    let resp = loop {
-        let req = auth(http().post(&url), m).json(&body(m, system, msgs, options.get(q.effort_idx), q));
-        let resp = match req.send().await {
-            Ok(r) => r,
-            Err(e) if e.is_connect() && preset(&m.provider).is_some_and(|p| p.local) => {
-                bail!("Nothing is answering at {}. Is the local model server running?", m.base)
+    'attempt: loop {
+        let resp = loop {
+            let req = auth(http(&url).post(&url), m).json(&body(m, system, msgs, options.get(q.effort_idx), q));
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) if e.is_connect() && is_local(&m.base) => {
+                    bail!("Nothing is answering at {}. Is the local model server running?", m.base)
+                }
+                Err(e) if !e.is_timeout() && transient < 2 => {
+                    transient += 1;
+                    tokio::time::sleep(Duration::from_millis(300 * transient)).await;
+                    continue;
+                }
+                Err(e) => return Err(e).context("Couldn't reach the model. Check your internet connection"),
+            };
+            let status = resp.status().as_u16();
+            if resp.status().is_success() {
+                break resp;
             }
-            Err(e) => return Err(e).context("Couldn't reach the model"),
+            let wait = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+            let raw = resp.text().await.unwrap_or_default();
+            // A short queue is worth waiting out. A long one is worth telling the user about.
+            if let (429, Some(s @ 0..=8), true) = (status, wait, transient < 2) {
+                transient += 1;
+                tokio::time::sleep(Duration::from_millis(s * 1000 + 200)).await;
+                continue;
+            }
+            if matches!(status, 500 | 502 | 503 | 529) && transient < 2 {
+                transient += 1;
+                tokio::time::sleep(Duration::from_millis(400 * transient)).await;
+                continue;
+            }
+            if !matches!(status, 400 | 404 | 415 | 422) {
+                return Err(explain(status, &raw, m));
+            }
+            let low = raw.to_lowercase();
+            if low.contains("max_completion_tokens") && !q.old_max_tokens {
+                q.old_max_tokens = true;
+            } else if m.wire == Wire::OpenAi && !q.no_max && ["max_tokens", "output tokens", "context length"].iter().any(|w| low.contains(w)) {
+                q.no_max = true;
+            } else if (low.contains("image") || low.contains("multimodal") || low.contains("vision"))
+                && !q.no_images
+                && msgs.iter().any(|m| m.image.is_some())
+            {
+                q.no_images = true;
+            } else if status != 404 && q.effort_idx < options.len() {
+                q.effort_idx += 1;
+            } else {
+                return Err(explain(status, &raw, m));
+            }
         };
-        let status = resp.status().as_u16();
-        if resp.status().is_success() {
-            break resp;
-        }
-        let raw = resp.text().await.unwrap_or_default();
-        if matches!(status, 500 | 502 | 503 | 529) && transient < 2 {
-            transient += 1;
-            tokio::time::sleep(Duration::from_millis(400 * transient)).await;
-            continue;
-        }
-        if !matches!(status, 400 | 404 | 415 | 422) {
-            return Err(explain(status, &raw, m));
-        }
-        let low = raw.to_lowercase();
-        if low.contains("max_completion_tokens") && !q.old_max_tokens {
-            q.old_max_tokens = true;
-        } else if (low.contains("image") || low.contains("multimodal") || low.contains("vision"))
-            && !q.no_images
-            && msgs.iter().any(|m| m.image.is_some())
-        {
-            q.no_images = true;
-        } else if status != 404 && q.effort_idx < options.len() {
-            q.effort_idx += 1;
-        } else {
-            return Err(explain(status, &raw, m));
-        }
-    };
-    quirks().lock().insert(qkey, q);
+        quirks().lock().insert(qkey.clone(), q);
 
-    let mut bytes = resp.bytes_stream();
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = bytes.next().await {
-        buf.extend_from_slice(&chunk.context("The model's reply was cut off")?);
-        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = buf.drain(..=i).collect();
-            let line = String::from_utf8_lossy(&line);
-            let Some(data) = line.trim().strip_prefix("data:") else { continue };
-            let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
-            if let Some(text) = delta(m, &v)? {
-                if !text.is_empty() && tx.send(text).await.is_err() {
-                    return Ok(());
+        let mut bytes = resp.bytes_stream();
+        let mut buf: Vec<u8> = Vec::new();
+        let (mut sent, mut full) = (false, false);
+        while let Some(chunk) = bytes.next().await {
+            match chunk {
+                Ok(c) => buf.extend_from_slice(&c),
+                // Nothing has been acted on yet, so asking again is safe.
+                Err(_) if !sent && transient < 2 => {
+                    transient += 1;
+                    continue 'attempt;
+                }
+                Err(e) => return Err(e).context("The model's reply was cut off"),
+            }
+            while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                let line = String::from_utf8_lossy(&line);
+                let Some(data) = line.trim().strip_prefix("data:") else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                full |= out_of_room(m.wire, &v);
+                if let Some(text) = delta(m, &v)? {
+                    sent |= !text.is_empty();
+                    if !text.is_empty() && tx.send(text).await.is_err() {
+                        return Ok(());
+                    }
                 }
             }
         }
+        if full && !sent {
+            bail!("{} spent its whole reply thinking and never got to act. Try the Instant setting or another model.", m.name);
+        }
+        return Ok(());
     }
-    Ok(())
+}
+
+/// The reply ended because it hit the length limit.
+fn out_of_room(wire: Wire, v: &Value) -> bool {
+    match wire {
+        Wire::OpenAi => v["choices"][0]["finish_reason"] == "length",
+        Wire::Anthropic => v["delta"]["stop_reason"] == "max_tokens",
+        Wire::Gemini => v["candidates"][0]["finishReason"] == "MAX_TOKENS",
+    }
 }
 
 fn delta(m: &Model, v: &Value) -> Result<Option<String>> {
@@ -356,7 +415,7 @@ pub async fn list_models(m: &Model) -> Result<Vec<String>> {
         Wire::Anthropic => format!("{}/models?limit=100", m.base),
         Wire::Gemini => format!("{}/models?pageSize=200", m.base),
     };
-    let resp = auth(http().get(url), m)
+    let resp = auth(http(&url).get(&url), m)
         .timeout(Duration::from_secs(12))
         .send()
         .await
@@ -393,11 +452,11 @@ pub async fn transcribe(m: &Model, wav: Vec<u8>) -> Result<String> {
         Wire::OpenAi => {
             let part = reqwest::multipart::Part::bytes(wav).file_name("speech.wav").mime_str("audio/wav")?;
             let form = reqwest::multipart::Form::new().text("model", m.name.clone()).part("file", part);
-            auth(http().post(format!("{}/audio/transcriptions", m.base)), m).multipart(form)
+            auth(http(&m.base).post(format!("{}/audio/transcriptions", m.base)), m).multipart(form)
         }
         Wire::Gemini => {
             use base64::{engine::general_purpose::STANDARD, Engine};
-            auth(http().post(format!("{}/models/{}:generateContent", m.base, m.name)), m).json(&json!({
+            auth(http(&m.base).post(format!("{}/models/{}:generateContent", m.base, m.name)), m).json(&json!({
                 "contents": [{"role": "user", "parts": [
                     {"text": "Transcribe this speech exactly, in the language spoken. Reply with only the words. If there is no speech, reply with nothing."},
                     {"inlineData": {"mimeType": "audio/wav", "data": STANDARD.encode(wav)}},
@@ -421,4 +480,99 @@ pub async fn transcribe(m: &Model, wav: Vec<u8>) -> Result<String> {
         _ => v["text"].as_str().unwrap_or("").to_string(),
     };
     Ok(text.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const HELLO: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
+
+    fn reply(status: &str, extra: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{body}", body.len())
+    }
+
+    /// Serves `replies` in order, one per connection. Returns the text and the requests seen.
+    async fn talk(name: &str, replies: Vec<String>) -> (Result<String>, Vec<String>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for r in replies {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0; 4096];
+                loop {
+                    let n = s.read(&mut tmp).await.unwrap();
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let want = head.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
+                    if n == 0 || body.len() >= want {
+                        seen.push(body.to_string());
+                        break;
+                    }
+                }
+                s.write_all(r.as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let m = Model { provider: "custom".into(), wire: Wire::OpenAi, base, key: String::new(), name: name.into() };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let msg = [Msg { role: Role::User, text: "hi".into(), image: None }];
+        let r = stream(&m, "s", &msg, Effort::Instant, tx).await;
+        let mut out = String::new();
+        while let Some(t) = rx.recv().await {
+            out.push_str(&t);
+        }
+        (r.map(|_| out), server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn asks_again_when_the_connection_drops_before_any_words() {
+        let dropped = "HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n: hold on\n\n".to_string();
+        let (r, seen) = talk("t-drop", vec![dropped, reply("200 OK", "", HELLO)]).await;
+        assert_eq!((r.unwrap().as_str(), seen.len()), ("hello", 2));
+    }
+
+    #[tokio::test]
+    async fn never_repeats_a_reply_that_had_started() {
+        let half = format!("HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{HELLO}");
+        let (r, seen) = talk("t-half", vec![half]).await;
+        assert!(r.is_err());
+        assert_eq!(seen.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn waits_out_a_short_queue_but_reports_a_long_one() {
+        let busy = |s: &str| reply("429 Too Many Requests", &format!("retry-after: {s}\r\n"), "{\"error\":\"slow down\"}");
+        assert_eq!(talk("t-429", vec![busy("0"), reply("200 OK", "", HELLO)]).await.0.unwrap(), "hello");
+        assert!(talk("t-429b", vec![busy("3600")]).await.0.unwrap_err().to_string().contains("slow down"));
+    }
+
+    #[tokio::test]
+    async fn drops_a_length_limit_the_model_rejects() {
+        let no = reply("400 Bad Request", "", "{\"error\":{\"message\":\"max_tokens is too large: 8192\"}}");
+        let (r, seen) = talk("t-max", vec![no, reply("200 OK", "", HELLO)]).await;
+        assert_eq!(r.unwrap(), "hello");
+        assert!(seen[0].contains("8192") && !seen[1].contains("8192"));
+    }
+
+    #[tokio::test]
+    async fn says_so_when_thinking_used_up_the_reply() {
+        let b = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n";
+        let e = talk("t-think", vec![reply("200 OK", "", b)]).await.0.unwrap_err().to_string();
+        assert!(e.contains("thinking"), "{e}");
+    }
+
+    #[test]
+    fn knows_which_servers_are_nearby() {
+        for u in ["http://localhost:1/v1", "http://127.0.0.1", "http://192.168.0.4:80", "http://100.90.1.2/v1", "http://[::1]:5/v1"] {
+            assert!(is_local(u), "{u}");
+        }
+        for u in ["https://api.openai.com/v1", "https://100.200.1.1", "https://localhost.example.com"] {
+            assert!(!is_local(u), "{u}");
+        }
+    }
 }

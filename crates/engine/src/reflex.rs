@@ -6,6 +6,7 @@ use crate::apps;
 
 const FILLER: &[&str] = &["hey", "hi", "ok", "okay", "please", "just", "now", "so", "can you", "could you", "would you", "skyshot", "sky shot"];
 
+#[cfg(windows)]
 const KEYS: &[(&str, &str)] = &[
     ("copy", "ctrl+c"),
     ("copy that", "ctrl+c"),
@@ -44,6 +45,81 @@ const KEYS: &[(&str, &str)] = &[
     ("volume up", "volumeup"),
     ("volume down", "volumedown"),
     ("take a screenshot", "win+shift+s"),
+];
+
+#[cfg(target_os = "macos")]
+const KEYS: &[(&str, &str)] = &[
+    ("copy", "cmd+c"),
+    ("copy that", "cmd+c"),
+    ("paste", "cmd+v"),
+    ("paste it", "cmd+v"),
+    ("undo", "cmd+z"),
+    ("undo that", "cmd+z"),
+    ("redo", "cmd+shift+z"),
+    ("save", "cmd+s"),
+    ("save it", "cmd+s"),
+    ("select all", "cmd+a"),
+    ("new tab", "cmd+t"),
+    ("open a new tab", "cmd+t"),
+    ("open new tab", "cmd+t"),
+    ("close tab", "cmd+w"),
+    ("close this tab", "cmd+w"),
+    ("reopen tab", "cmd+shift+t"),
+    ("next tab", "ctrl+tab"),
+    ("previous tab", "ctrl+shift+tab"),
+    ("refresh", "cmd+r"),
+    ("reload", "cmd+r"),
+    ("go back", "cmd+["),
+    ("go forward", "cmd+]"),
+    ("press enter", "enter"),
+    ("press escape", "esc"),
+    ("full screen", "ctrl+cmd+f"),
+    ("mute", "mute"),
+    ("unmute", "mute"),
+    ("volume up", "volumeup"),
+    ("volume down", "volumedown"),
+    ("take a screenshot", "cmd+shift+4"),
+];
+
+#[cfg(target_os = "linux")]
+const KEYS: &[(&str, &str)] = &[
+    ("copy", "ctrl+c"),
+    ("copy that", "ctrl+c"),
+    ("paste", "ctrl+v"),
+    ("paste it", "ctrl+v"),
+    ("undo", "ctrl+z"),
+    ("undo that", "ctrl+z"),
+    ("redo", "ctrl+y"),
+    ("save", "ctrl+s"),
+    ("save it", "ctrl+s"),
+    ("select all", "ctrl+a"),
+    ("new tab", "ctrl+t"),
+    ("open a new tab", "ctrl+t"),
+    ("open new tab", "ctrl+t"),
+    ("close tab", "ctrl+w"),
+    ("close this tab", "ctrl+w"),
+    ("reopen tab", "ctrl+shift+t"),
+    ("next tab", "ctrl+tab"),
+    ("previous tab", "ctrl+shift+tab"),
+    ("refresh", "f5"),
+    ("reload", "f5"),
+    ("go back", "alt+left"),
+    ("go forward", "alt+right"),
+    ("show desktop", "win+d"),
+    ("minimize everything", "win+d"),
+    ("press enter", "enter"),
+    ("press escape", "esc"),
+    ("full screen", "f11"),
+    ("play", "playpause"),
+    ("pause the music", "playpause"),
+    ("pause the video", "playpause"),
+    ("next song", "nexttrack"),
+    ("previous song", "prevtrack"),
+    ("mute", "mute"),
+    ("unmute", "mute"),
+    ("volume up", "volumeup"),
+    ("volume down", "volumedown"),
+    ("take a screenshot", "printscreen"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +244,7 @@ mod tests {
     fn simple_things_are_instant() {
         assert_eq!(plan("Hey SkyShot, please open Notepad."), Some(vec![Action::Open { app: "Notepad".into() }]));
         assert_eq!(plan("go to youtube"), Some(vec![Action::Url { u: "https://www.youtube.com".into() }]));
-        assert_eq!(plan("Undo that!"), Some(vec![Action::Key { k: "ctrl+z".into() }]));
+        assert_eq!(plan("Undo that!"), Some(vec![Action::Key { k: if cfg!(target_os = "macos") { "cmd+z" } else { "ctrl+z" }.into() }]));
         assert_eq!(plan("open notepad and type \"Hello There\"").unwrap().len(), 2);
     }
 

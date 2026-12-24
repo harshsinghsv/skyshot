@@ -120,7 +120,7 @@ export function Settings({ snap, save, refresh }: { snap: Snapshot; save: (c: Co
             <Provider key={p.id} p={p} snap={snap} save={save} refresh={refresh} />
           ))}
         </div>
-        <p className="foot">Keys are kept in Windows Credential Manager and sent only to the provider they belong to.</p>
+        <p className="foot">Keys are kept in {snap.key_store} and sent only to the provider they belong to.</p>
       </section>
 
       <section>

@@ -1,58 +1,18 @@
-//! On-demand screen capture. The GPU-composited desktop is scaled and copied in one
-//! blit, so nothing runs between captures.
+//! On-demand screen capture.
 //!
 //! SkyShot's own window is painted out of the *model's copy* only. It is never hidden
 //! from the real screen, so it still shows up in the user's screenshots and recordings.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use windows::Win32::Graphics::Gdi::*;
 
+use crate::sys::capture::blit;
 use crate::win::{own_rects, Rect};
 
 pub struct Shot {
     pub jpeg_b64: String,
     pub w: u32,
     pub h: u32,
-}
-
-/// Screen area scaled to `w`×`h` as BGRX.
-fn blit(area: Rect, w: i32, h: i32, mode: STRETCH_BLT_MODE) -> Result<Vec<u8>> {
-    unsafe {
-        let screen = GetDC(None);
-        let mem = CreateCompatibleDC(Some(screen));
-        let mut bi = BITMAPINFO::default();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let dib = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0);
-        let result = match dib {
-            Ok(bmp) => {
-                let old = SelectObject(mem, bmp.into());
-                SetStretchBltMode(mem, mode);
-                let _ = SetBrushOrgEx(mem, 0, 0, None);
-                let ok = StretchBlt(mem, 0, 0, w, h, Some(screen), area.x, area.y, area.w, area.h, SRCCOPY).as_bool();
-                let _ = GdiFlush();
-                let data = ok.then(|| std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec());
-                SelectObject(mem, old);
-                let _ = DeleteObject(bmp.into());
-                data
-            }
-            Err(_) => None,
-        };
-        let _ = DeleteDC(mem);
-        ReleaseDC(None, screen);
-        match result {
-            Some(d) => Ok(d),
-            None => bail!("the screen can't be captured right now (is it locked?)"),
-        }
-    }
 }
 
 fn mask(px: &mut [u8], w: i32, h: i32, area: Rect, bpp: usize) {
@@ -72,7 +32,7 @@ fn mask(px: &mut [u8], w: i32, h: i32, area: Rect, bpp: usize) {
 pub fn shot(area: Rect, max_w: i32) -> Result<Shot> {
     let w = area.w.min(max_w).max(1);
     let h = (area.h * w / area.w.max(1)).max(1);
-    let mut px = blit(area, w, h, HALFTONE)?;
+    let mut px = blit(area, w, h, true)?;
     mask(&mut px, w, h, area, 4);
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
     for p in px.chunks_exact(4) {
@@ -93,17 +53,56 @@ pub fn shot(area: Rect, max_w: i32) -> Result<Shot> {
 pub struct Thumb(Vec<u8>);
 
 pub fn thumb(area: Rect) -> Option<Thumb> {
-    const W: i32 = 160;
-    const H: i32 = 100;
-    let mut px = blit(area, W, H, COLORONCOLOR).ok()?;
-    mask(&mut px, W, H, area, 4);
+    let mut px = blit(area, TW, TH, false).ok()?;
+    mask(&mut px, TW, TH, area, 4);
     Some(Thumb(px.chunks_exact(4).map(|p| ((p[0] as u16 + p[1] as u16 * 2 + p[2] as u16) / 4) as u8).collect()))
 }
 
+const TW: i32 = 160;
+const TH: i32 = 100;
+
 impl Thumb {
+    /// Whether something happened since `before`. Any change inside `focus`, the window being
+    /// worked on, counts. Elsewhere it has to be the size of a menu or a window: a clock
+    /// ticking or a spinner in the background is not a result.
+    pub fn moved_on(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
+        let (mut inside, mut outside) = (0, 0);
+        for (i, (a, b)) in self.0.iter().zip(&before.0).enumerate() {
+            if a.abs_diff(*b) > 10 {
+                let (cx, cy) = (i as i32 % TW, i as i32 / TW);
+                let (x, y) = (area.x + (cx * 2 + 1) * area.w / (TW * 2), area.y + (cy * 2 + 1) * area.h / (TH * 2));
+                if focus.is_none_or(|f| f.contains(x, y)) { inside += 1 } else { outside += 1 }
+            }
+        }
+        inside > 0 || outside > 32
+    }
+
     /// Share of cells that differ, 0.0 to 1.0.
     pub fn diff(&self, o: &Thumb) -> f32 {
         let n = self.0.iter().zip(&o.0).filter(|(a, b)| a.abs_diff(**b) > 10).count();
         n as f32 / self.0.len().max(1) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_flicker_is_not_a_result() {
+        let area = Rect { x: 0, y: 0, w: 1600, h: 1000 };
+        let window = Some(Rect { x: 400, y: 300, w: 600, h: 400 });
+        let blank = Thumb(vec![0; (TW * TH) as usize]);
+        let with = |cells: &[(i32, i32)]| {
+            let mut t = blank.clone();
+            cells.iter().for_each(|(x, y)| t.0[(y * TW + x) as usize] = 200);
+            t
+        };
+        assert!(!blank.moved_on(&blank, area, window));
+        assert!(!with(&[(2, 2), (3, 2), (150, 98)]).moved_on(&blank, area, window));
+        assert!(with(&[(60, 45)]).moved_on(&blank, area, window));
+        assert!(with(&[(2, 2)]).moved_on(&blank, area, None));
+        let menu: Vec<_> = (0..50).map(|i| (i % 10, i / 10)).collect();
+        assert!(with(&menu).moved_on(&blank, area, window));
     }
 }

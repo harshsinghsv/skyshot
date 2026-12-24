@@ -150,10 +150,16 @@ impl StreamParser {
 }
 
 fn parse_object(src: &str, out: &mut Vec<Result<Action, String>>) {
-    let value: Value = match serde_json::from_str(src) {
+    let fixed = fix_backslashes(src);
+    let value: Value = match serde_json::from_str(&fixed) {
         Ok(v) => v,
         Err(e) => return out.push(Err(format!("invalid JSON ({e})"))),
     };
+    // Notes a model writes to itself aren't actions, and aren't mistakes either.
+    const MUSINGS: &[&str] = &["thought", "thoughts", "thinking", "reasoning", "observation", "comment", "note"];
+    if value.as_object().is_some_and(|o| o.keys().all(|k| MUSINGS.contains(&k.as_str()))) {
+        return;
+    }
     // Some models insist on wrapping everything in {"actions": [...]}.
     if let Some(list) = value.get("actions").and_then(Value::as_array) {
         for v in list {
@@ -162,6 +168,36 @@ fn parse_object(src: &str, out: &mut Vec<Result<Action, String>>) {
         return;
     }
     out.push(serde_json::from_value(value).map_err(|e| e.to_string()));
+}
+
+/// Models often write `C:\Users\new` without doubling the backslashes. JSON would reject
+/// `\U` and turn `\n` into Enter, which in a file dialog submits half a path.
+fn fix_backslashes(src: &str) -> String {
+    let c: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len() + 8);
+    let mut path = false;
+    let mut i = 0;
+    while i < c.len() {
+        let next = c.get(i + 1).copied().unwrap_or(' ');
+        if c[i] != '\\' {
+            path &= c[i] != '"';
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        let drive = i >= 2 && c[i - 1] == ':' && matches!(c[i - 2], 'C'..='H' | 'c'..='h') && (i < 3 || !c[i - 3].is_alphanumeric());
+        path |= drive && next != '\\';
+        let valid = matches!(next, '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't')
+            || next == 'u' && c.get(i + 2..i + 6).is_some_and(|h| h.iter().all(char::is_ascii_hexdigit));
+        if next == '\\' || next == '"' || valid && !path {
+            out.extend([c[i], next]);
+            i += 2;
+        } else {
+            out.push_str("\\\\");
+            i += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -199,6 +235,29 @@ mod tests {
             "{\"a\":\"click\",\"e\":4}\n```",
         ]);
         assert_eq!(got, vec![Ok(Action::Click { e: Some(4), x: None, y: None, b: None })]);
+    }
+
+    #[test]
+    fn windows_paths_survive_with_or_without_doubled_backslashes() {
+        let typed = |src: &str| match all(&[src]).remove(0) {
+            Ok(Action::Type { t, .. }) => t,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(typed(r#"{"a":"type","t":"C:\Users\new\table.txt"}"#), r"C:\Users\new\table.txt");
+        assert_eq!(typed(r#"{"a":"type","t":"C:\\Users\\new"}"#), r"C:\Users\new");
+        assert_eq!(typed(r#"{"a":"type","t":"Dear Sam:\nHello \"there\" \u00e9"}"#), "Dear Sam:\nHello \"there\" é");
+        assert_eq!(typed(r#"{"a":"type","t":"\d+\s"}"#), r"\d+\s");
+    }
+
+    #[test]
+    fn notes_to_self_are_not_mistakes() {
+        assert!(all(&["{\"thought\":\"open it\"}"]).is_empty());
+        assert!(all(&["{\"action\":\"click\"}"])[0].is_err());
+    }
+
+    #[test]
+    fn a_reply_cut_short_never_runs_its_last_line() {
+        assert_eq!(all(&["{\"a\":\"wait\"}\n{\"a\":\"click\",\"x\":640,\"y\":3"]).len(), 1);
     }
 
     #[test]

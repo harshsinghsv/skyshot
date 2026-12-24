@@ -30,6 +30,7 @@ export interface Snapshot {
   presets: Preset[];
   connected: Record<string, boolean>;
   hotkey: string;
+  key_store: string;
   running: boolean;
   voice: boolean;
   voice_ready: boolean;

@@ -1,10 +1,12 @@
 //! Real mouse and keyboard input. Every step checks the gate, so a new instruction,
 //! a stop, or the user's own hand on the mouse lands within a few milliseconds.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use std::thread::sleep;
+use std::time::Duration;
 
 use crate::gate::{Gate, Halt};
-use crate::win::virtual_screen;
+use crate::sys::input::{self, Key, Typist};
+use crate::win;
 
 pub struct Hands<'a> {
     pub gate: &'a Gate,
@@ -23,60 +25,13 @@ impl From<Halt> for HandError {
     }
 }
 
+impl From<String> for HandError {
+    fn from(s: String) -> Self {
+        HandError::Bad(s)
+    }
+}
+
 type R = Result<(), HandError>;
-
-fn send(inputs: &[INPUT]) -> R {
-    let n = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-    if n as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err(HandError::Bad("Windows blocked the input (secure or elevated window)".into()))
-    }
-}
-
-fn mouse(x: i32, y: i32, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
-    let v = virtual_screen();
-    let nx = ((x - v.x) as f64 * 65535.0 / (v.w - 1).max(1) as f64).round() as i32;
-    let ny = ((y - v.y) as f64 * 65535.0 / (v.h - 1).max(1) as f64).round() as i32;
-    INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: nx,
-                dy: ny,
-                mouseData: data as u32,
-                dwFlags: flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
-    let mut f = KEYBD_EVENT_FLAGS(0);
-    if up {
-        f |= KEYEVENTF_KEYUP;
-    }
-    if matches!(
-        vk,
-        VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_DELETE | VK_INSERT | VK_LWIN | VK_APPS
-    ) {
-        f |= KEYEVENTF_EXTENDEDKEY;
-    }
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: f, time: 0, dwExtraInfo: 0 } },
-    }
-}
-
-fn unicode(unit: u16, up: bool) -> INPUT {
-    let f = if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE };
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: unit, dwFlags: f, time: 0, dwExtraInfo: 0 } },
-    }
-}
 
 impl Hands<'_> {
     fn nap(&self, ms: u64) -> R {
@@ -85,30 +40,26 @@ impl Hands<'_> {
 
     pub fn click(&self, x: i32, y: i32, button: &str) -> R {
         self.gate.check(self.epoch)?;
-        send(&[mouse(x, y, MOUSEEVENTF_MOVE, 0)])?;
+        input::move_to(x, y, false)?;
         self.nap(10)?;
-        let (down, up) = if button == "right" {
-            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
-        } else {
-            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-        };
-        for i in 0..if button == "double" { 2 } else { 1 } {
-            if i > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(40));
+        let right = button == "right";
+        for i in 1..=if button == "double" { 2 } else { 1 } {
+            if i > 1 {
+                sleep(Duration::from_millis(40));
             }
-            send(&[mouse(x, y, down, 0)])?;
+            input::button(x, y, right, true, i)?;
             // Always release, even if an interrupt lands here.
-            std::thread::sleep(std::time::Duration::from_millis(12));
-            send(&[mouse(x, y, up, 0)])?;
+            sleep(Duration::from_millis(12));
+            input::button(x, y, right, false, i)?;
         }
         Ok(())
     }
 
     pub fn drag(&self, from: (i32, i32), to: (i32, i32)) -> R {
         self.gate.check(self.epoch)?;
-        send(&[mouse(from.0, from.1, MOUSEEVENTF_MOVE, 0)])?;
+        input::move_to(from.0, from.1, false)?;
         self.nap(15)?;
-        send(&[mouse(from.0, from.1, MOUSEEVENTF_LEFTDOWN, 0)])?;
+        input::button(from.0, from.1, false, true, 1)?;
         let mut at = from;
         let mut result = Ok(());
         for i in 1..=14 {
@@ -117,9 +68,12 @@ impl Hands<'_> {
                 break;
             }
             at = (from.0 + (to.0 - from.0) * i / 14, from.1 + (to.1 - from.1) * i / 14);
-            send(&[mouse(at.0, at.1, MOUSEEVENTF_MOVE, 0)])?;
+            result = input::move_to(at.0, at.1, true).map_err(Into::into);
+            if result.is_err() {
+                break;
+            }
         }
-        send(&[mouse(at.0, at.1, MOUSEEVENTF_LEFTUP, 0)])?;
+        input::button(at.0, at.1, false, false, 1)?;
         result
     }
 
@@ -127,56 +81,60 @@ impl Hands<'_> {
     pub fn scroll(&self, at: Option<(i32, i32)>, notches: i32, horizontal: bool) -> R {
         self.gate.check(self.epoch)?;
         if let Some((x, y)) = at {
-            send(&[mouse(x, y, MOUSEEVENTF_MOVE, 0)])?;
+            input::move_to(x, y, false)?;
             self.nap(8)?;
         }
-        let step = if horizontal { 120 * notches.signum() } else { -120 * notches.signum() };
-        let flag = if horizontal { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL };
         for _ in 0..notches.abs() {
-            let mut i = mouse(0, 0, flag, step);
-            i.Anonymous.mi.dwFlags = flag;
-            send(&[i])?;
+            input::wheel(notches.signum(), horizontal)?;
             self.nap(6)?;
         }
         Ok(())
     }
 
+    /// Types into whatever has the focus, and stops if another window takes it.
     pub fn type_text(&self, text: &str) -> R {
-        let units: Vec<char> = text.replace("\r\n", "\n").chars().collect();
-        for chunk in units.chunks(16) {
+        let mut home = win::foreground_hwnd();
+        let mut typist = Typist::new(&text.replace("\r\n", "\n").replace('\r', "\n"), home);
+        let mut i = 0;
+        while i < typist.len() {
             self.gate.check(self.epoch)?;
-            let mut batch = Vec::with_capacity(34);
-            for &c in chunk {
-                match c {
-                    '\n' => batch.extend([key(VK_RETURN, false), key(VK_RETURN, true)]),
-                    '\t' => batch.extend([key(VK_TAB, false), key(VK_TAB, true)]),
-                    c => {
-                        let mut b = [0u16; 2];
-                        for u in c.encode_utf16(&mut b) {
-                            batch.extend([unicode(*u, false), unicode(*u, true)]);
-                        }
-                    }
-                }
-            }
-            send(&batch)?;
-            self.nap(6)?;
+            self.still_in(&mut home, i)?;
+            let (sent, pause) = typist.send(i)?;
+            i += sent;
+            self.nap(pause)?;
         }
         Ok(())
+    }
+
+    fn still_in(&self, home: &mut isize, typed: usize) -> R {
+        for _ in 0..12 {
+            let now = win::foreground_hwnd();
+            if now == *home {
+                return Ok(());
+            }
+            // The Start menu hands over to Search after the first letter.
+            if now != 0 && win::info(now).is_some_and(|w| matches!(w.process.as_str(), "searchhost" | "searchapp" | "startmenuexperiencehost")) {
+                *home = now;
+                return Ok(());
+            }
+            // Nothing is in front for a moment while windows change places.
+            self.nap(15)?;
+        }
+        Err(HandError::Bad(format!("Another window came to the front, so typing stopped after {typed} characters. Check what arrived.")))
     }
 
     pub fn press(&self, combo: &str) -> R {
         self.gate.check(self.epoch)?;
-        let keys = parse_combo(combo).map_err(HandError::Bad)?;
-        let down: Vec<INPUT> = keys.iter().map(|k| key(*k, false)).collect();
-        let up: Vec<INPUT> = keys.iter().rev().map(|k| key(*k, true)).collect();
-        let r = send(&down);
-        std::thread::sleep(std::time::Duration::from_millis(12));
-        send(&up)?;
-        r
+        let mut keys = parse_combo(combo)?;
+        let r = input::chord(&keys, true);
+        sleep(Duration::from_millis(12));
+        keys.reverse();
+        input::chord(&keys, false)?;
+        Ok(r?)
     }
 }
 
-pub fn parse_combo(combo: &str) -> Result<Vec<VIRTUAL_KEY>, String> {
+pub fn parse_combo(combo: &str) -> Result<Vec<Key>, String> {
     let c = combo.trim().to_lowercase();
     if c.is_empty() {
         return Err("empty key".into());
@@ -189,61 +147,16 @@ pub fn parse_combo(combo: &str) -> Result<Vec<VIRTUAL_KEY>, String> {
     };
     let mut keys = Vec::new();
     for part in body.split('+').map(str::trim).filter(|p| !p.is_empty()) {
-        keys.push(parse_key(part)?);
+        let (k, shift) = input::parse_key(part)?;
+        if shift && !keys.contains(&input::SHIFT) {
+            keys.push(input::SHIFT);
+        }
+        keys.push(k);
     }
     if plus {
-        keys.push(VK_OEM_PLUS);
+        keys.push(input::PLUS);
     }
     Ok(keys)
-}
-
-fn parse_key(k: &str) -> Result<VIRTUAL_KEY, String> {
-    Ok(match k {
-        "ctrl" | "control" => VK_CONTROL,
-        "alt" => VK_MENU,
-        "shift" => VK_SHIFT,
-        "win" | "windows" | "super" | "meta" | "cmd" => VK_LWIN,
-        "enter" | "return" => VK_RETURN,
-        "esc" | "escape" => VK_ESCAPE,
-        "tab" => VK_TAB,
-        "space" => VK_SPACE,
-        "backspace" => VK_BACK,
-        "delete" | "del" => VK_DELETE,
-        "insert" | "ins" => VK_INSERT,
-        "up" => VK_UP,
-        "down" => VK_DOWN,
-        "left" => VK_LEFT,
-        "right" => VK_RIGHT,
-        "home" => VK_HOME,
-        "end" => VK_END,
-        "pageup" | "pgup" => VK_PRIOR,
-        "pagedown" | "pgdn" => VK_NEXT,
-        "menu" | "apps" => VK_APPS,
-        "volumeup" => VK_VOLUME_UP,
-        "volumedown" => VK_VOLUME_DOWN,
-        "mute" => VK_VOLUME_MUTE,
-        "playpause" => VK_MEDIA_PLAY_PAUSE,
-        "nexttrack" => VK_MEDIA_NEXT_TRACK,
-        "prevtrack" => VK_MEDIA_PREV_TRACK,
-        "printscreen" => VK_SNAPSHOT,
-        _ => {
-            if let Some(n) = k.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)) {
-                return Ok(VIRTUAL_KEY(VK_F1.0 + n - 1));
-            }
-            let mut ch = k.chars();
-            match (ch.next(), ch.next()) {
-                (Some(c), None) if c.is_ascii_alphanumeric() => VIRTUAL_KEY(c.to_ascii_uppercase() as u16),
-                (Some(c), None) => {
-                    let vk = unsafe { VkKeyScanW(c as u16) };
-                    if vk == -1 {
-                        return Err(format!("unknown key \"{k}\""));
-                    }
-                    VIRTUAL_KEY((vk & 0xff) as u16)
-                }
-                _ => return Err(format!("unknown key \"{k}\"")),
-            }
-        }
-    })
 }
 
 #[cfg(test)]
@@ -252,10 +165,12 @@ mod tests {
 
     #[test]
     fn combos() {
-        assert_eq!(parse_combo("Ctrl+Shift+T").unwrap(), vec![VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(b'T' as u16)]);
-        assert_eq!(parse_combo("ctrl++").unwrap(), vec![VK_CONTROL, VK_OEM_PLUS]);
-        assert_eq!(parse_combo("f5").unwrap(), vec![VK_F5]);
-        assert_eq!(parse_combo("f").unwrap(), vec![VIRTUAL_KEY(b'F' as u16)]);
+        let k = |s: &str| input::parse_key(s).unwrap().0;
+        assert_eq!(parse_combo("Ctrl+Shift+T").unwrap(), vec![k("ctrl"), k("shift"), k("t")]);
+        assert_eq!(parse_combo("ctrl++").unwrap(), vec![k("ctrl"), input::PLUS]);
+        assert_eq!(parse_combo("f5").unwrap(), vec![k("f5")]);
+        assert_ne!(k("f"), k("f5"));
+        assert_eq!(parse_combo("?").unwrap()[0], input::SHIFT);
         assert!(parse_combo("banana").is_err());
         assert!(parse_combo("").is_err());
     }

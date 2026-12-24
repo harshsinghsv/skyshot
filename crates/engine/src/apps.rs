@@ -1,42 +1,10 @@
-//! Opens any installed app or web page by name, without touching the Start menu.
+//! Opens any installed app or web page by name, without hunting through menus.
 
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 use std::sync::OnceLock;
 
 use parking_lot::RwLock;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-const ALIASES: &[(&str, &str)] = &[
-    ("chrome", "google chrome"),
-    ("edge", "microsoft edge"),
-    ("vscode", "visual studio code"),
-    ("vs code", "visual studio code"),
-    ("code", "visual studio code"),
-    ("files", "file explorer"),
-    ("explorer", "file explorer"),
-    ("my files", "file explorer"),
-    ("calc", "calculator"),
-    ("cmd", "command prompt"),
-    ("word", "microsoft word"),
-    ("excel", "microsoft excel"),
-    ("powerpoint", "microsoft powerpoint"),
-];
-
-const BUILT_IN: &[(&str, &str)] = &[
-    ("notepad", "notepad.exe"),
-    ("calculator", "calc.exe"),
-    ("paint", "mspaint.exe"),
-    ("file explorer", "explorer.exe"),
-    ("settings", "ms-settings:"),
-    ("task manager", "taskmgr.exe"),
-    ("command prompt", "cmd.exe"),
-    ("terminal", "wt.exe"),
-];
+use crate::sys::apps as sys;
+use crate::sys::apps::{ALIASES, BUILT_IN};
 
 const SITES: &[(&str, &str)] = &[
     ("youtube", "https://www.youtube.com"),
@@ -57,6 +25,7 @@ const SITES: &[(&str, &str)] = &[
     ("linkedin", "https://www.linkedin.com"),
     ("instagram", "https://www.instagram.com"),
     ("facebook", "https://www.facebook.com"),
+    ("whatsapp", "https://web.whatsapp.com"),
     ("whatsapp web", "https://web.whatsapp.com"),
     ("amazon", "https://www.amazon.com"),
     ("netflix", "https://www.netflix.com"),
@@ -64,54 +33,35 @@ const SITES: &[(&str, &str)] = &[
     ("hacker news", "https://news.ycombinator.com"),
 ];
 
-/// (lower-case display name, AppUserModelID)
+/// (lower-case display name, what `sys::apps::launch` takes)
 fn index() -> &'static RwLock<Vec<(String, String)>> {
     static I: OnceLock<RwLock<Vec<(String, String)>>> = OnceLock::new();
     I.get_or_init(Default::default)
 }
 
-/// Reads the list of installed apps. Takes about a second, so it runs once in the background.
+/// Reads the list of installed apps. Quick, but not quick enough to do on every command.
 pub fn load_index() {
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + \"`t\" + $_.AppID }",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    if let Ok(o) = out {
-        let list: Vec<_> = String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .map(|(n, id)| (n.trim().to_lowercase(), id.trim().to_string()))
-            .filter(|(n, id)| !n.is_empty() && !id.starts_with("http"))
-            .collect();
+    let list = sys::scan();
+    if !list.is_empty() {
         *index().write() = list;
     }
 }
 
-fn shell_open(target: &str, args: Option<&str>) -> bool {
-    let t = HSTRING::from(target);
-    let a = args.map(HSTRING::from);
-    let r = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &t,
-            a.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr())),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    r.0 as isize > 32
+fn tidy(name: &str) -> String {
+    let n = name.trim().trim_matches('"').to_lowercase();
+    let n = n.strip_prefix("my ").or(n.strip_prefix("the ")).unwrap_or(&n);
+    let n = [" app", " application", " program", " browser", " folder"].iter().find_map(|s| n.strip_suffix(s)).unwrap_or(n);
+    n.trim().to_string()
 }
 
 fn canonical(name: &str) -> String {
-    let n = name.trim().trim_matches('"').to_lowercase();
-    let n = n.strip_suffix(" app").unwrap_or(&n).trim().to_string();
+    let n = tidy(name);
     ALIASES.iter().find(|(a, _)| *a == n).map_or(n, |(_, t)| t.to_string())
+}
+
+/// Office is "Word" in one installation and "Microsoft Word" in another, so both are tried.
+fn find(name: &str, list: &[(String, String)]) -> Option<String> {
+    best(&canonical(name), list).or_else(|| list.iter().find(|(n, _)| *n == tidy(name))).map(|(_, id)| id.clone())
 }
 
 /// Best match, or `None` rather than a guess: opening the wrong app is worse than asking.
@@ -139,20 +89,28 @@ pub enum Target {
 }
 
 pub fn resolve(name: &str) -> Option<Target> {
-    let name = canonical(name);
-    if let Some((_, id)) = best(&name, &index().read()) {
-        return Some(Target::App(id.clone()));
+    if matches!(tidy(name).as_str(), "browser" | "web browser" | "internet") {
+        return Some(Target::BuiltIn("https://www.google.com"));
     }
+    if let Some(id) = find(name, &index().read()) {
+        return Some(Target::App(id));
+    }
+    let name = canonical(name);
     BUILT_IN.iter().find(|(n, _)| *n == name).map(|(_, t)| Target::BuiltIn(t))
 }
 
 pub fn open(name: &str) -> Result<(), String> {
-    let ok = match resolve(name) {
-        Some(Target::App(id)) => shell_open(&format!("shell:AppsFolder\\{id}"), None),
-        Some(Target::BuiltIn(t)) => shell_open(t, None),
+    // Not found? It may have been installed since SkyShot started.
+    let target = resolve(name).or_else(|| {
+        load_index();
+        resolve(name)
+    });
+    let ok = match target {
+        Some(Target::App(id)) => sys::launch(&id),
+        Some(Target::BuiltIn(t)) => sys::open(t),
         None => return Err(format!("no installed app is called \"{name}\"")),
     };
-    if ok { Ok(()) } else { Err(format!("Windows couldn't start \"{name}\"")) }
+    if ok { Ok(()) } else { Err(format!("The system couldn't start \"{name}\"")) }
 }
 
 pub fn site(name: &str) -> Option<String> {
@@ -173,7 +131,12 @@ fn normalize_url(u: &str) -> String {
 }
 
 pub fn is_browser(process: &str) -> bool {
-    matches!(process, "chrome" | "msedge" | "firefox" | "brave" | "opera" | "vivaldi" | "arc" | "zen")
+    let p = process.trim_end_matches(" browser").trim_end_matches("-browser").trim_end_matches("-stable");
+    matches!(
+        p,
+        "chrome" | "google chrome" | "google-chrome" | "chromium" | "msedge" | "microsoft edge" | "microsoft-edge" | "firefox" | "firefox-bin"
+            | "brave" | "opera" | "vivaldi" | "vivaldi-bin" | "arc" | "zen" | "safari"
+    )
 }
 
 /// Opens in the browser the user is already looking at, else their default one.
@@ -183,8 +146,8 @@ pub fn open_url(url: &str, browser: Option<&str>) -> Result<(), String> {
         return Err("that isn't a valid web address".into());
     }
     let ok = match browser {
-        Some(exe) => shell_open(exe, Some(&format!("\"{url}\""))),
-        None => shell_open(&url, None),
+        Some(exe) => sys::open_in(exe, &url),
+        None => sys::open(&url),
     };
     if ok { Ok(()) } else { Err(format!("couldn't open {url}")) }
 }
@@ -215,6 +178,24 @@ mod tests {
         assert_eq!(best("snipping", &l).unwrap().0, "snipping tool");
         assert!(best("the email from john", &l).is_none());
         assert!(best("tea", &l).is_none());
+    }
+
+    #[test]
+    fn finds_apps_by_the_names_people_use() {
+        let l: Vec<(String, String)> = ["word", "microsoft edge", "whatsapp", "tor browser"].iter().map(|n| (n.to_string(), n.to_string())).collect();
+        assert_eq!(find("Word", &l).unwrap(), "word");
+        assert_eq!(find("Edge browser", &l).unwrap(), "microsoft edge");
+        assert_eq!(find("my WhatsApp app", &l).unwrap(), "whatsapp");
+        assert!(matches!(resolve("my browser"), Some(Target::BuiltIn(u)) if u.starts_with("https")));
+        assert!(matches!(resolve("Downloads folder"), Some(Target::BuiltIn("shell:Downloads" | "~/Downloads"))));
+    }
+
+    #[test]
+    fn reads_the_installed_apps() {
+        let t = std::time::Instant::now();
+        let list = sys::scan();
+        eprintln!("{} apps in {:?}", list.len(), t.elapsed());
+        assert!(list.iter().all(|(n, id)| !n.is_empty() && !id.is_empty()));
     }
 
     #[test]

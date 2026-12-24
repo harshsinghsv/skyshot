@@ -1,7 +1,7 @@
-//! Reads the UI as a numbered list of controls through Windows UI Automation.
+//! Reads the UI as a numbered list of controls through the system's accessibility service:
+//! UI Automation on Windows, AXUIElement on macOS, AT-SPI on Linux.
 //!
-//! Every property arrives in one cached cross-process query instead of a call per
-//! property, and the live elements are kept so a click re-checks where its target is
+//! The live elements are kept so a click re-checks where its target is
 //! *now*, not where it was when the model looked.
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -9,11 +9,8 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
-use uiautomation::patterns::UIPatternType;
-use uiautomation::types::{ControlType, Handle, Point, TreeScope, UIProperty};
-use uiautomation::variants::Variant;
-use uiautomation::{UIAutomation, UIElement};
 
+use crate::sys::eyes::Backend;
 use crate::win::Rect;
 
 const MAX_ELEMENTS: usize = 140;
@@ -41,6 +38,7 @@ enum Req {
     Snap { roots: Vec<isize>, area: Rect, text: bool, tx: Sender<Vec<El>> },
     Locate { id: u32, tx: Sender<Option<Located>> },
     At { x: i32, y: i32, tx: Sender<Option<El>> },
+    Holds { text: String, tx: Sender<Option<bool>> },
     Focused { tx: Sender<Option<El>> },
 }
 
@@ -48,34 +46,6 @@ pub struct Eyes {
     tx: parking_lot::Mutex<Sender<Req>>,
     busy: Arc<AtomicBool>,
 }
-
-const INTERACTIVE: &[ControlType] = &[
-    ControlType::Button,
-    ControlType::Edit,
-    ControlType::Hyperlink,
-    ControlType::ListItem,
-    ControlType::MenuItem,
-    ControlType::CheckBox,
-    ControlType::ComboBox,
-    ControlType::RadioButton,
-    ControlType::TabItem,
-    ControlType::TreeItem,
-    ControlType::Document,
-    ControlType::Slider,
-    ControlType::SplitButton,
-    ControlType::DataItem,
-    ControlType::Spinner,
-];
-
-const PROPS: &[UIProperty] = &[
-    UIProperty::Name,
-    UIProperty::ControlType,
-    UIProperty::BoundingRectangle,
-    UIProperty::IsEnabled,
-    UIProperty::HasKeyboardFocus,
-    UIProperty::IsPassword,
-    UIProperty::ValueValue,
-];
 
 impl Default for Eyes {
     fn default() -> Self {
@@ -91,30 +61,33 @@ impl Eyes {
         std::thread::Builder::new()
             .name("skyshot-eyes".into())
             .spawn(move || {
-                let Ok(uia) = UIAutomation::new() else { return };
-                let mut live: Vec<(El, UIElement)> = Vec::new();
+                let Some(eyes) = Backend::new() else { return };
+                let mut live = Vec::new();
                 for req in rx {
                     match req {
                         Req::Snap { roots, area, text, tx } => {
-                            live = snapshot(&uia, &roots, area, text).unwrap_or_default();
+                            let mut found = Found::default();
+                            eyes.snap(&roots, area, text, &mut found);
+                            live = found.0;
                             // Free before replying, or an immediate second look would be turned away.
                             flag.store(false, SeqCst);
                             let _ = tx.send(live.iter().map(|(e, _)| e.clone()).collect());
                         }
                         Req::Locate { id, tx } => {
-                            let _ = tx.send(live.iter().find(|(e, _)| e.id == id).and_then(|(e, u)| {
-                                let r = u.get_bounding_rectangle().ok()?;
-                                let mut el = e.clone();
-                                el.rect = rect(&r);
-                                (el.rect.w > 0 && el.rect.h > 0)
-                                    .then(|| Located { el, offscreen: u.is_offscreen().unwrap_or(false) })
+                            let _ = tx.send(live.iter().find(|(e, _)| e.id == id).and_then(|(e, node)| {
+                                let (rect, offscreen) = eyes.place(node)?;
+                                (rect.w > 0 && rect.h > 0).then(|| Located { el: El { rect, ..e.clone() }, offscreen })
                             }));
                         }
                         Req::At { x, y, tx } => {
-                            let _ = tx.send(uia.element_from_point(Point::new(x, y)).ok().map(|u| describe(&u)));
+                            let _ = tx.send(eyes.at(x, y).map(El::short));
+                        }
+                        Req::Holds { text, tx } => {
+                            let value = eyes.typed().filter(|v| !v.is_empty());
+                            let _ = tx.send(value.map(|v| letters(&v).contains(&letters(&text))));
                         }
                         Req::Focused { tx } => {
-                            let _ = tx.send(uia.get_focused_element().ok().map(|u| describe(&u)));
+                            let _ = tx.send(eyes.focused().map(El::short));
                         }
                     }
                 }
@@ -145,25 +118,66 @@ impl Eyes {
         self.ask(250, |tx| Req::At { x, y, tx }).flatten()
     }
 
+    /// Whether the focused field contains `text`, going by letters and digits only, because
+    /// apps add their own spacing and punctuation. `None` if it can't be read.
+    pub fn holds(&self, text: &str) -> Option<bool> {
+        self.ask(300, |tx| Req::Holds { text: text.into(), tx }).flatten()
+    }
+
     pub fn focused(&self) -> Option<El> {
         self.ask(250, |tx| Req::Focused { tx }).flatten()
     }
 }
 
-fn rect(r: &uiautomation::types::Rect) -> Rect {
-    Rect { x: r.get_left(), y: r.get_top(), w: r.get_width(), h: r.get_height() }
+fn letters(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-fn describe(u: &UIElement) -> El {
-    El {
-        id: 0,
-        kind: u.get_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
-        name: clip(&u.get_name().unwrap_or_default(), 80),
-        value: String::new(),
-        rect: u.get_bounding_rectangle().map(|r| rect(&r)).unwrap_or_default(),
-        focused: false,
-        enabled: true,
-        password: u.is_password().unwrap_or(false),
+impl El {
+    fn short(mut self) -> Self {
+        self.name = clip(&self.name, 80);
+        self
+    }
+}
+
+/// The numbered list being built, with each system's own handle to the live control.
+pub struct Found<N>(pub Vec<(El, N)>);
+
+impl<N> Default for Found<N> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<N> Found<N> {
+    pub fn full(&self) -> bool {
+        self.0.len() >= MAX_ELEMENTS
+    }
+
+    /// Adds a control if it's worth showing to the model, and numbers it.
+    pub fn add(&mut self, mut el: El, node: N) {
+        if self.full() || el.rect.w <= 3 || el.rect.h <= 3 {
+            return;
+        }
+        el.name = clip(&el.name, 80);
+        el.value = if el.password { "(hidden)".into() } else { clip(&el.value, 100) };
+        if el.kind == "Text" && (el.name.chars().count() < 2 || self.0.iter().filter(|(e, _)| e.kind == "Text").count() >= MAX_TEXT) {
+            return;
+        }
+        let typed = matches!(el.kind.as_str(), "Edit" | "Document" | "ComboBox");
+        if el.name.is_empty() && el.value.is_empty() && !typed {
+            return;
+        }
+        // A link and the text inside it are one target, not two.
+        let (x, y) = el.rect.center();
+        if !typed && self.0.iter().rev().take(6).any(|(e, _)| e.name == el.name && e.rect.contains(x, y)) {
+            return;
+        }
+        if el.value == el.name {
+            el.value.clear();
+        }
+        el.id = self.0.len() as u32 + 1;
+        self.0.push((el, node));
     }
 }
 
@@ -174,75 +188,4 @@ pub fn clip(s: &str, n: usize) -> String {
     } else {
         s.chars().take(n - 1).chain(['…']).collect()
     }
-}
-
-fn snapshot(uia: &UIAutomation, roots: &[isize], area: Rect, text: bool) -> uiautomation::Result<Vec<(El, UIElement)>> {
-    let cache = uia.create_cache_request()?;
-    for p in PROPS {
-        cache.add_property(*p)?;
-    }
-    cache.add_pattern(UIPatternType::Value)?;
-
-    let of_kind = |k: ControlType| uia.create_property_condition(UIProperty::ControlType, Variant::from(k as i32), None);
-    let mut kinds = of_kind(INTERACTIVE[0])?;
-    for k in &INTERACTIVE[1..] {
-        kinds = uia.create_or_condition(kinds, of_kind(*k)?)?;
-    }
-    if text {
-        kinds = uia.create_or_condition(kinds, of_kind(ControlType::Text)?)?;
-    }
-    let visible = uia.create_property_condition(UIProperty::IsOffscreen, Variant::from(false), None)?;
-    let cond = uia.create_and_condition(visible, kinds)?;
-
-    let mut out: Vec<(El, UIElement)> = Vec::new();
-    let mut texts = 0;
-    for &root in roots {
-        let Ok(root) = uia.element_from_handle(Handle::from(root)) else { continue };
-        let Ok(found) = root.find_all_build_cache(TreeScope::Descendants, &cond, &cache) else { continue };
-        for u in found {
-            if out.len() >= MAX_ELEMENTS {
-                break;
-            }
-            let Ok(r) = u.get_cached_bounding_rectangle() else { continue };
-            let Some(r) = rect(&r).intersect(&area).filter(|r| r.w > 3 && r.h > 3) else { continue };
-            let kind = u.get_cached_control_type().map(|c| format!("{c:?}")).unwrap_or_default();
-            let name = clip(&u.get_cached_name().unwrap_or_default(), 80);
-            let is_text = kind == "Text";
-            if is_text {
-                if name.chars().count() < 2 || texts >= MAX_TEXT {
-                    continue;
-                }
-                texts += 1;
-            }
-            let password = u.is_cached_password().unwrap_or(false);
-            let value = if password {
-                "(hidden)".into()
-            } else {
-                u.get_cached_property_value(UIProperty::ValueValue)
-                    .and_then(|v| v.get_string())
-                    .map(|v| clip(&v, 100))
-                    .unwrap_or_default()
-            };
-            let typed = matches!(kind.as_str(), "Edit" | "Document" | "ComboBox");
-            if name.is_empty() && value.is_empty() && !typed {
-                continue;
-            }
-            // A link and the text inside it are one target, not two.
-            if out.iter().rev().take(6).any(|(e, _)| e.name == name && e.rect.contains(r.center().0, r.center().1) && !typed) {
-                continue;
-            }
-            let el = El {
-                id: out.len() as u32 + 1,
-                value: if value == name { String::new() } else { value },
-                kind,
-                name,
-                rect: r,
-                focused: u.has_cached_keyboard_focus().unwrap_or(false),
-                enabled: u.is_cached_enabled().unwrap_or(true),
-                password,
-            };
-            out.push((el, u));
-        }
-    }
-    Ok(out)
 }

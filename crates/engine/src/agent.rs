@@ -18,7 +18,7 @@ use crate::reflex::{self, Intent};
 use crate::safety::{self, Verdict};
 use crate::voice::{Heard, Voice};
 use crate::win::{self, Rect, Win};
-use crate::{apps, hooks};
+use crate::{apps, hooks, sys};
 
 const MAX_STEPS: usize = 40;
 const SHOT_WIDTH: i32 = 1280;
@@ -81,6 +81,9 @@ struct Run {
     actions: u32,
     view: View,
     grid: bool,
+    /// A yes that couldn't be used yet (window and question), and when it was given.
+    /// It covers that one question once, within the next few actions.
+    granted: Option<((Option<isize>, String), u32)>,
 }
 
 impl Engine {
@@ -232,9 +235,12 @@ impl Engine {
             actions: 0,
             view: View { area: win::display_of(win::foreground_hwnd()), shot: (1, 1), win: None, els: vec![] },
             grid: false,
+            granted: None,
         };
         let was_instant = instant.is_some();
+        let ready = tokio::task::spawn_blocking(sys::ready).await.unwrap_or(Ok(()));
         let (status, message) = match instant {
+            _ if ready.is_err() => ("failed", ready.unwrap_err()),
             Some(list) => self.run_instant(list, &mut run).await,
             None => match cfg.model() {
                 Ok(m) => self.think_and_act(&goal, &cfg, m, &mut run, &mut steer).await,
@@ -313,6 +319,8 @@ impl Engine {
         };
         let mut effort = cfg.effort;
         let mut trouble = 0;
+        let mut last = String::new();
+        let mut repeats = 0;
 
         for _ in 0..MAX_STEPS {
             if let Err(e) = self.wait_clear().await {
@@ -358,9 +366,10 @@ impl Engine {
                     let a = match parsed {
                         Ok(a) => a,
                         Err(e) => {
-                            notes.push(format!("Ignored one line: {e}"));
+                            // Whatever follows was written as if this line had worked.
+                            notes.push(format!("One line couldn't be read ({e}), so it and everything after it were skipped."));
                             failed = true;
-                            continue;
+                            break 'reply;
                         }
                     };
                     wrote.push_str(&serde_json::to_string(&a).unwrap_or_default());
@@ -413,14 +422,31 @@ impl Engine {
                 return f;
             }
             if let Some(e) = call_error {
-                return ("failed", e);
+                // Actions that arrived before the connection dropped have already run, so carry on.
+                if wrote.is_empty() || trouble >= 2 {
+                    return ("failed", e);
+                }
+                notes.push("Your reply was cut off after the actions above. Look at the screen and go on from there.".into());
+                failed = true;
             }
 
             if wrote.is_empty() && self.0.gate.epoch() == run.epoch && !self.0.gate.yielding() {
-                notes.push("Your reply had no actions. Reply only with JSON action lines.".into());
+                if notes.is_empty() {
+                    notes.push("Your reply had no actions. Reply only with JSON action lines.".into());
+                }
                 failed = true;
                 wrote = clip(&raw, 300);
             }
+            repeats = if !wrote.is_empty() && wrote == last { repeats + 1 } else { 0 };
+            if repeats > 0 {
+                notes.push("That was exactly the same as your last reply. If it isn't getting you closer, try something else.".into());
+            }
+            // Scrolling or stepping with a key is often the same line many times over.
+            let stepping = wrote.lines().all(|l| l.contains(r#""a":"scroll""#) || l.contains(r#""a":"key""#));
+            if repeats >= 4 && !stepping {
+                return ("failed", "I kept repeating the same step without getting anywhere, so I stopped.".into());
+            }
+            last.clone_from(&wrote);
             history.push(Msg { role: Role::Assistant, text: if wrote.is_empty() { "(interrupted)".into() } else { wrote }, image: None });
             if touched && !self.settled_differently(run, &before).await {
                 notes.push("(The screen looks the same as before.)".into());
@@ -469,6 +495,7 @@ impl Engine {
     /// True once the screen has settled into something different from `before`.
     async fn settled_differently(&self, run: &Run, before: &Option<Thumb>) -> bool {
         let area = run.view.area;
+        let was = run.view.win.as_ref().map(|w| (w.hwnd, w.rect));
         let before = before.clone();
         let gate = self.0.gate.clone();
         let epoch = run.epoch;
@@ -485,7 +512,9 @@ impl Engine {
                 let now = capture::thumb(area);
                 let (Some(a), Some(b)) = (&last, &now) else { return true };
                 still = if a.diff(b) < 0.004 { still + 1 } else { 0 };
-                let changed = b.diff(&before) > 0.0;
+                let front = win::foreground_hwnd();
+                let elsewhere = front != 0 && !win::is_own(front) && was.is_some_and(|(h, _)| h != front);
+                let changed = elsewhere || b.moved_on(&before, area, was.map(|(_, r)| r));
                 let ms = t0.elapsed().as_millis();
                 if (still >= 2 && changed) || (still >= 2 && ms > 450) || ms > 1500 {
                     return changed;
@@ -603,11 +632,12 @@ impl Engine {
         let mut point = xy.map(|(x, y)| self.to_screen(run, x, y));
         let me = self.clone();
         let is_type = matches!(a, Action::Type { .. });
+        let is_confirm = matches!(a, Action::Key { k } if matches!(k.trim().to_lowercase().as_str(), "enter" | "return" | "space"));
         let is_click = matches!(a, Action::Click { .. });
         let target = tokio::task::spawn_blocking(move || match (e, point) {
             (Some(id), _) => me.0.eyes.locate(id).map(|l| (l.el, l.offscreen)),
             (None, Some((x, y))) if is_click => me.0.eyes.at(x, y).map(|e| (e, false)),
-            (None, None) if is_type => me.0.eyes.focused().map(|e| (e, false)),
+            (None, None) if is_type || is_confirm => me.0.eyes.focused().map(|e| (e, false)),
             _ => None,
         })
         .await
@@ -624,9 +654,19 @@ impl Engine {
 
         // 2. Ask first if it matters.
         let here = tokio::task::spawn_blocking(win::foreground).await.unwrap_or(None);
-        match safety::check(a, target.as_ref(), here.as_ref(), &run.said) {
+        let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.said);
+        let grant = match &verdict {
+            Verdict::Ask(q) => Some((here.as_ref().map(|w| w.hwnd), q.clone())),
+            _ => None,
+        };
+        // Already allowed a moment ago, but clicking Allow closed the menu it was in.
+        let granted = grant.is_some() && matches!(&run.granted, Some((g, n)) if Some(g) == grant.as_ref() && run.actions - n <= 4);
+        if granted {
+            run.granted = None;
+        }
+        match verdict {
             Verdict::Never(why) => return self.failed(a, run, t0, format!("Refused: {why}. Ask the user to do that part.")),
-            Verdict::Ask(q) if self.0.cfg.read().ask_first => {
+            Verdict::Ask(q) if self.0.cfg.read().ask_first && !granted => {
                 let (tx, rx) = oneshot::channel();
                 *self.0.approval.lock() = Some(tx);
                 self.emit(Event::Approval { question: q });
@@ -643,6 +683,23 @@ impl Engine {
                 }
                 // The user just clicked Allow; that wasn't them taking over.
                 self.0.gate.set_paused(false);
+                // The yes was for that window and that control, wherever things are by now.
+                let (me, want) = (self.clone(), here.as_ref().map(|w| w.hwnd));
+                let (back, moved) = tokio::task::spawn_blocking(move || {
+                    let back = want.is_none_or(|h| win::activate(h));
+                    (back, e.map(|id| me.0.eyes.locate(id).filter(|l| !l.offscreen).map(|l| l.el.rect.center())))
+                })
+                .await
+                .unwrap_or((false, None));
+                match (back, moved) {
+                    (true, None) => {}
+                    (true, Some(Some(p))) => point = Some(p),
+                    _ => {
+                        run.granted = grant.map(|g| (g, run.actions));
+                        let why = "The window changed while the user was deciding, so nothing was done. Look again, and repeat it if it still makes sense.";
+                        return self.failed(a, run, t0, why.into());
+                    }
+                }
             }
             _ => {}
         }
@@ -709,10 +766,14 @@ impl Engine {
                     gate.sleep(45, epoch)?;
                 }
                 if *clear {
-                    hands.press("ctrl+a")?;
+                    hands.press(sys::SELECT_ALL)?;
                     hands.press("delete")?;
                 }
                 hands.type_text(t)?;
+                // The system accepts keystrokes that an app then mangles, so read them back.
+                if self.arrived(t, &hands)? == Some(false) {
+                    return Err(bad("The field doesn't show exactly what was typed. Look at it before going on.".into()));
+                }
                 if *enter {
                     gate.sleep(25, epoch)?;
                     hands.press("enter")?;
@@ -752,7 +813,7 @@ impl Engine {
                 let found = win::list().into_iter().find(|x| x.title.to_lowercase().contains(&want) || x.process == want);
                 let Some(found) = found else { return Err(bad(format!("No open window matches \"{w}\"."))) };
                 if !win::activate(found.hwnd) {
-                    return Err(bad(format!("Windows wouldn't bring \"{}\" to the front.", clip(&found.title, 50))));
+                    return Err(bad(format!("The system wouldn't bring \"{}\" to the front.", clip(&found.title, 50))));
                 }
                 gate.sleep(60, epoch)?;
             }
@@ -760,6 +821,24 @@ impl Engine {
             _ => {}
         }
         Ok(String::new())
+    }
+
+    /// Whether the focused field now holds `text`. `None` when it can't be told.
+    fn arrived(&self, text: &str, hands: &Hands) -> Result<Option<bool>, HandError> {
+        if text.trim().is_empty() || text.len() > 2000 {
+            return Ok(None);
+        }
+        // An app can still be working through long text after the last key was sent.
+        let patience = Duration::from_millis(300 + 3 * text.len() as u64);
+        let t0 = Instant::now();
+        loop {
+            self.0.gate.sleep(20, hands.epoch)?;
+            let seen = self.0.eyes.holds(text);
+            if seen != Some(false) || t0.elapsed() > patience {
+                return Ok(seen);
+            }
+            self.0.gate.sleep(40, hands.epoch)?;
+        }
     }
 
     /// Waits for a newly opened app to come to the front and be ready for typing.
@@ -889,15 +968,16 @@ fn describe(a: &Action, el: Option<&El>) -> String {
 fn prompt(grid: bool, vision: bool) -> String {
     let coords = if grid { "x,y run from 0 to 1000 across the screen" } else { "x,y are pixels in the image" };
     let sees = if vision { "a screenshot and a numbered list of controls" } else { "a numbered list of controls (no screenshot)" };
+    let (system, (shortcut, app)) = (sys::NAME, sys::EXAMPLES);
     format!(
-        r#"You are SkyShot. You operate the user's Windows PC with a real mouse and keyboard. Each turn you get {sees}. Reply ONLY with JSON actions, one per line. No prose. Each line runs the instant you finish writing it.
+        r#"You are SkyShot. You operate the user's {system} with a real mouse and keyboard. Each turn you get {sees}. Reply ONLY with JSON actions, one per line. No prose. Each line runs the instant you finish writing it.
 
 {{"a":"click","e":12}}  click control 12. Or {{"a":"click","x":640,"y":300}} when it isn't listed ({coords}). Optional "b":"right" or "double"
-{{"a":"type","t":"text","e":12,"clear":true,"enter":true}}  e, clear and enter are optional; without e it types where the cursor is
-{{"a":"key","k":"ctrl+s"}}
+{{"a":"type","t":"text","e":12,"clear":true,"enter":true}}  e, clear and enter are optional; without e it types where the cursor is. Write a backslash as two: "C:\\Users"
+{{"a":"key","k":"{shortcut}"}}
 {{"a":"scroll","dir":"down","n":5,"e":12}}
 {{"a":"drag","x":1,"y":1,"x2":9,"y2":9}}
-{{"a":"open","app":"Notepad"}}  the fastest way to start an app
+{{"a":"open","app":"{app}"}}  the fastest way to start an app
 {{"a":"url","u":"https://..."}}  the fastest way to reach a page; go straight to search-result URLs when you can
 {{"a":"switch","w":"part of a window title"}}
 {{"a":"wait","ms":800}}

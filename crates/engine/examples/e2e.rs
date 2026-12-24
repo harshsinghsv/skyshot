@@ -113,6 +113,21 @@ async fn serve(l: TcpListener, seen: Requests) {
     }
 }
 
+/// The harmless window to operate, built with what each system already has.
+fn test_window() -> Command {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/");
+    let (program, args, file) = if cfg!(windows) {
+        ("powershell", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"][..], "target.ps1")
+    } else if cfg!(target_os = "macos") {
+        ("swift", &[][..], "target.swift")
+    } else {
+        ("python3", &[][..], "target.py")
+    };
+    let mut c = Command::new(program);
+    c.args(args).arg(format!("{dir}{file}"));
+    c
+}
+
 struct Kill(Child);
 impl Drop for Kill {
     fn drop(&mut self) {
@@ -188,10 +203,13 @@ async fn main() {
     let seen: Requests = Default::default();
     tokio::spawn(serve(l, seen.clone()));
 
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/target.ps1");
-    let _app = Kill(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script]).spawn().unwrap());
+    if let Err(e) = skyshot_engine::sys::ready() {
+        println!("Can't run here: {e}");
+        std::process::exit(2);
+    }
+    let _app = Kill(test_window().spawn().unwrap());
     let mut target = 0;
-    for _ in 0..150 {
+    for _ in 0..300 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if let Some(w) = win::list().into_iter().find(|w| w.title.starts_with("SkyShot Test Target")) {
             target = w.hwnd;

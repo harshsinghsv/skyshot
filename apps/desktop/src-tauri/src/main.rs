@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use serde::Serialize;
 use skyshot_engine::provider::{self, Preset, PRESETS};
-use skyshot_engine::{config, win, Config, Engine, Event};
+use skyshot_engine::{config, sys, win, Config, Engine, Event};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
@@ -30,6 +30,7 @@ struct Snapshot {
     presets: &'static [Preset],
     connected: BTreeMap<&'static str, bool>,
     hotkey: &'static str,
+    key_store: &'static str,
     running: bool,
     voice: bool,
     voice_ready: bool,
@@ -107,6 +108,7 @@ fn snapshot(engine: State<Engine>) -> Snapshot {
         presets: PRESETS,
         connected: PRESETS.iter().map(|p| (p.id, p.local || !config::key(p.id).is_empty())).collect(),
         hotkey: "Ctrl Shift Space",
+        key_store: sys::KEY_STORE,
         running: engine.running(),
         voice: engine.voice_on(),
         voice_ready: c.speech().is_ok(),
@@ -279,6 +281,19 @@ fn main() {
         .setup(|app| {
             let h = app.handle().clone();
             let rt = tauri::async_runtime::handle().inner().clone();
+            let bar = app.handle().clone();
+            win::set_mover(move |y| {
+                let Some(w) = window(&bar) else { return };
+                let (Ok(p), Ok(s)) = (w.outer_position(), w.scale_factor()) else { return };
+                // The engine counts in points on a Mac, and in pixels everywhere else.
+                let y = if cfg!(target_os = "macos") { (y as f64 * s) as i32 } else { y };
+                let _ = w.set_position(PhysicalPosition::new(p.x, y));
+            });
+            // A Mac or Linux task may move to another desktop, and the pill should come along.
+            #[cfg(not(windows))]
+            if let Some(w) = window(app.handle()) {
+                let _ = w.set_visible_on_all_workspaces(true);
+            }
             app.manage(Engine::new(Config::load(), rt, move |e| on_event(&h, e)));
 
             let open = MenuItem::with_id(app, "open", "Open SkyShot", true, None::<&str>)?;
@@ -314,5 +329,10 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("failed to start SkyShot");
-    app.run(|_, _| {});
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            show_home(_app);
+        }
+    });
 }
