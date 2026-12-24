@@ -1,0 +1,19 @@
+//! SkyShot's engine: everything except the window you see.
+
+pub mod action;
+pub mod agent;
+pub mod apps;
+pub mod capture;
+pub mod config;
+pub mod eyes;
+pub mod gate;
+pub mod hands;
+pub mod hooks;
+pub mod provider;
+pub mod reflex;
+pub mod safety;
+pub mod voice;
+pub mod win;
+
+pub use agent::{Engine, Event};
+pub use config::Config;

@@ -1,0 +1,272 @@
+//! End-to-end check with real mouse, keyboard and screen reading. Only the model is
+//! scripted. Takes about 20 seconds, during which it uses your mouse:
+//!
+//!     cargo run --release -p skyshot-engine --example e2e
+
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use skyshot_engine::eyes::{El, Eyes};
+use skyshot_engine::{win, Config, Engine, Event};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+type Requests = Arc<Mutex<Vec<Value>>>;
+
+/// Number of the control whose line contains `needle`.
+fn id(screen: &str, needle: &str) -> u32 {
+    screen
+        .lines()
+        .find(|l| l.contains(needle) && l.starts_with(|c: char| c.is_ascii_digit()))
+        .and_then(|l| l.split(' ').next()?.parse().ok())
+        .unwrap_or(999)
+}
+
+/// What the scripted model says, as (delay before it in ms, text).
+fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
+    let line = |ms, v: Value| (ms, format!("{v}\n"));
+    let name = id(user, "Edit \"Name\"");
+    if user.contains("THE USER JUST SAID: write banana") {
+        return vec![line(0, json!({"a":"type","e":name,"t":"banana","clear":true})), line(0, json!({"a":"done","say":"Changed it to banana."}))];
+    }
+    if user.contains("greet Ada") {
+        // The pauses mimic a model still writing. Actions must not wait for the end.
+        return vec![
+            line(0, json!({"a":"type","e":name,"t":"Ada नमस्ते","clear":true})),
+            line(600, json!({"a":"click","e":id(user, "Button \"Greet\"")})),
+            line(600, json!({"a":"done","say":"Greeted Ada."})),
+        ];
+    }
+    if user.contains("write a long essay") {
+        return vec![line(0, json!({"a":"type","e":name,"t":"apple ".repeat(900),"clear":true}))];
+    }
+    if user.contains("tidy up") {
+        return vec![line(0, json!({"a":"click","e":id(user, "Button \"Delete\"")})), line(0, json!({"a":"done","say":"Tidied."}))];
+    }
+    if user.contains("fill in the secret") {
+        return if turns == 0 {
+            vec![line(0, json!({"a":"type","e":id(user, "Edit \"Secret\""),"t":"hunter2"})), line(0, json!({"a":"done","say":"x"}))]
+        } else {
+            vec![line(0, json!({"a":"fail","say":"You'll need to type that yourself."}))]
+        };
+    }
+    if user.contains("press the dud") {
+        return if turns == 0 {
+            vec![line(0, json!({"a":"key","k":"f9"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
+        } else {
+            vec![line(0, json!({"a":"done","say":"checked"}))]
+        };
+    }
+    vec![line(0, json!({"a":"fail","say":"unscripted"}))]
+}
+
+async fn serve(l: TcpListener, seen: Requests) {
+    loop {
+        let Ok((mut s, _)) = l.accept().await else { return };
+        let seen = seen.clone();
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut tmp = vec![0; 65536];
+            loop {
+                let Ok(n) = s.read(&mut tmp).await else { return };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&buf[..h]).to_lowercase();
+                if !head.starts_with("post") {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+                    return;
+                }
+                let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length: ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                if buf.len() < h + 4 + len {
+                    continue;
+                }
+                let req: Value = serde_json::from_slice(&buf[h + 4..h + 4 + len]).unwrap();
+                seen.lock().push(req.clone());
+                // Reject an option, as real models do, so the retry path is covered too.
+                if req.get("reasoning_effort").is_some() {
+                    let b = r#"{"error":{"message":"Unsupported parameter: reasoning_effort"}}"#;
+                    let _ = s.write_all(format!("HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{b}", b.len()).as_bytes()).await;
+                    return;
+                }
+                let msgs = req["messages"].as_array().unwrap();
+                let c = &msgs.last().unwrap()["content"];
+                let user = c.as_str().or(c[0]["text"].as_str()).unwrap().to_string();
+                let turns = msgs.iter().filter(|m| m["role"] == "assistant").count();
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await;
+                for (ms, text) in script(&user, turns) {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    let d = json!({"choices":[{"delta":{"content":text}}]});
+                    if s.write_all(format!("data: {d}\n\n").as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = s.write_all(b"data: [DONE]\n\n").await;
+                return;
+            }
+        });
+    }
+}
+
+struct Kill(Child);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+struct Bench {
+    engine: Engine,
+    log: Arc<Mutex<Vec<(Instant, Event)>>>,
+    eyes: Eyes,
+    target: isize,
+    failures: u32,
+}
+
+impl Bench {
+    fn check(&mut self, what: &str, ok: bool, detail: impl std::fmt::Display) {
+        println!("  {} {what} {detail}", if ok { "PASS" } else { "FAIL" });
+        self.failures += !ok as u32;
+    }
+
+    fn control(&self, kind: &str, name: &str) -> El {
+        let els = self.eyes.snap(vec![self.target], win::display_of(self.target), true).unwrap_or_default();
+        els.into_iter().find(|e| e.kind == kind && e.name.starts_with(name)).unwrap_or_default()
+    }
+
+    async fn until(&self, secs: u64, f: impl Fn(&Event) -> bool) -> Option<Instant> {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(secs) {
+            if let Some((t, _)) = self.log.lock().iter().find(|(_, e)| f(e)) {
+                return Some(*t);
+            }
+            tokio::time::sleep(Duration::from_millis(3)).await;
+        }
+        None
+    }
+
+    async fn start(&self, goal: &str) -> Instant {
+        while self.engine.running() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.engine.forget(); // the script matches on words, so earlier tasks would confuse it
+        win::activate(self.target);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        self.log.lock().clear();
+        println!("\n\"{goal}\"");
+        let t = Instant::now();
+        self.engine.submit(goal);
+        t
+    }
+
+    async fn finish(&self) -> (String, String) {
+        self.until(12, |e| matches!(e, Event::Finished { .. })).await;
+        let log = self.log.lock().clone();
+        match log.iter().rev().find(|(_, e)| matches!(e, Event::Finished { .. })) {
+            Some((_, Event::Finished { status, message, .. })) => (status.to_string(), message.clone()),
+            _ => {
+                println!("  Timed out. Events so far (move nothing while this runs):");
+                for (_, e) in &log {
+                    println!("    {e:?}");
+                }
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    win::dpi_aware();
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    let seen: Requests = Default::default();
+    tokio::spawn(serve(l, seen.clone()));
+
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/target.ps1");
+    let _app = Kill(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script]).spawn().unwrap());
+    let mut target = 0;
+    for _ in 0..150 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if let Some(w) = win::list().into_iter().find(|w| w.title.starts_with("SkyShot Test Target")) {
+            target = w.hwnd;
+            break;
+        }
+    }
+    assert!(target != 0, "the test window didn't open");
+
+    let mut cfg = Config { provider: "custom".into(), ..Default::default() };
+    cfg.bases.insert("custom".into(), base);
+    cfg.models.insert("custom".into(), "scripted".into());
+    let log: Arc<Mutex<Vec<(Instant, Event)>>> = Default::default();
+    let sink = log.clone();
+    let engine = Engine::new(cfg, tokio::runtime::Handle::current(), move |e| sink.lock().push((Instant::now(), e)));
+    let mut b = Bench { engine, log, eyes: Eyes::new(), target, failures: 0 };
+
+    // Actions run while the model is still writing.
+    let t = b.start("greet Ada").await;
+    let first = b.until(8, |e| matches!(e, Event::Action { n: 1, .. })).await;
+    let (s, m) = b.finish().await;
+    let end = t.elapsed();
+    b.check("finishes", s == "done" && m == "Greeted Ada.", format!("({s}: {m})"));
+    let first = first.map_or(Duration::MAX, |f| f - t);
+    b.check("first action lands before the reply ends", first < Duration::from_millis(1100), format!("(first {first:?}, whole task {end:?}, of which 1.2 s is scripted model time)"));
+    let v = b.control("Edit", "Name").value;
+    b.check("typed Unicode exactly", v == "Ada नमस्ते", format!("({v:?})"));
+    let st = b.control("Text", "Status").name;
+    b.check("clicked the right button", st.contains("Greet Ada"), format!("({st:?})"));
+    let n = seen.lock().len();
+    b.check("dropped the unsupported option and retried", n >= 2 && seen.lock().last().unwrap().get("reasoning_effort").is_none(), format!("({n} requests)"));
+    let has_image = seen.lock().last().unwrap()["messages"][1]["content"][1]["image_url"].is_object();
+    b.check("sent a screenshot", has_image, "");
+
+    // Interrupting mid-keystroke redirects the same run.
+    b.start("write a long essay").await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let t = Instant::now();
+    b.engine.submit("write banana instead");
+    let cut = b.until(3, |e| matches!(e, Event::Action { ok: false, .. })).await;
+    let (s, m) = b.finish().await;
+    b.check("stops typing at once", cut.is_some_and(|c| c - t < Duration::from_millis(60)), format!("({:?})", cut.map(|c| c - t)));
+    let v = b.control("Edit", "Name").value;
+    b.check("follows the new instruction", s == "done" && v == "banana", format!("({s}: {m}, box says {v:?})"));
+
+    // Stop.
+    b.start("write a long essay").await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let t = Instant::now();
+    b.engine.submit("stop!");
+    let (s, _) = b.finish().await;
+    let took = t.elapsed();
+    b.check("stops", s == "stopped" && took < Duration::from_millis(150), format!("({s} after {took:?})"));
+
+    // Risky click: declined, then allowed.
+    for (reply, want) in [("no", "Greet"), ("yes", "Delete")] {
+        b.start("tidy up").await;
+        let asked = b.until(6, |e| matches!(e, Event::Approval { .. })).await.is_some();
+        b.engine.submit(reply);
+        let (s, _) = b.finish().await;
+        let st = b.control("Text", "Status").name;
+        b.check(&format!("asks before Delete, and \"{reply}\" is respected"), asked && st.contains(want), format!("({s}, {st:?})"));
+    }
+
+    // Password fields are off limits.
+    b.start("fill in the secret").await;
+    let (s, m) = b.finish().await;
+    b.check("won't type into a password field", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
+
+    // "Done" is not believed when nothing happened.
+    b.start("press the dud").await;
+    let (s, m) = b.finish().await;
+    b.check("double-checks a claim of success when the screen didn't change", s == "done" && m == "checked", format!("({s}: {m})"));
+
+    println!("\n{}", if b.failures == 0 { "All good.".into() } else { format!("{} failed", b.failures) });
+    let failed = b.failures > 0;
+    drop(_app);
+    std::process::exit(failed as i32);
+}

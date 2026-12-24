@@ -1,0 +1,279 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+use serde::Serialize;
+use skyshot_engine::provider::{self, Preset, PRESETS};
+use skyshot_engine::{config, win, Config, Engine, Event};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
+
+const HOTKEY: &str = "ctrl+shift+space";
+const HOME: (f64, f64) = (760.0, 600.0);
+const PILL: (f64, f64) = (560.0, 76.0);
+const ASK: (f64, f64) = (560.0, 172.0);
+
+type Res<T> = Result<T, String>;
+
+/// Whether the window is currently the small status bar.
+struct Compact(AtomicBool);
+
+#[derive(Serialize)]
+struct Snapshot {
+    config: Config,
+    presets: &'static [Preset],
+    connected: BTreeMap<&'static str, bool>,
+    hotkey: &'static str,
+    running: bool,
+    voice: bool,
+    voice_ready: bool,
+}
+
+fn window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+/// Sizes the window and keeps it anchored: home is centred, the status bar sits at the bottom.
+fn shape(app: &AppHandle, size: (f64, f64), compact: bool) {
+    let Some(w) = window(app) else { return };
+    let was = app.state::<Compact>().0.swap(compact, SeqCst);
+    let _ = w.set_focusable(!compact);
+    let _ = w.set_always_on_top(compact);
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let s = m.scale_factor();
+    let area = m.work_area();
+    let (pw, ph) = ((size.0 * s) as i32, (size.1 * s) as i32);
+    let old = w.outer_position().ok().zip(w.outer_size().ok());
+    let pos = match old {
+        // Growing or shrinking in place keeps the bar where the user (or a dodge) put it.
+        Some((p, o)) if was && compact => {
+            let top_half = p.y + (o.height as i32) / 2 < area.position.y + area.size.height as i32 / 2;
+            PhysicalPosition::new(p.x, if top_half { p.y } else { p.y + o.height as i32 - ph })
+        }
+        _ => {
+            let x = area.position.x + (area.size.width as i32 - pw) / 2;
+            let free = area.size.height as i32 - ph;
+            PhysicalPosition::new(x, area.position.y + if compact { free - (18.0 * s) as i32 } else { free / 2 })
+        }
+    };
+    let _ = w.set_size(LogicalSize::new(size.0, size.1));
+    let _ = w.set_position(pos);
+}
+
+fn show_home(app: &AppHandle) {
+    shape(app, HOME, false);
+    if let Some(w) = window(app) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = w.emit("view", "home");
+    }
+    app.state::<Engine>().prewarm();
+}
+
+fn on_event(app: &AppHandle, e: Event) {
+    match &e {
+        Event::Started { .. } => {
+            shape(app, PILL, true);
+            if let Some(w) = window(app) {
+                let _ = w.show();
+            }
+        }
+        Event::Approval { .. } => shape(app, ASK, true),
+        Event::State { state } if *state != "approval" => {
+            let tall = window(app).and_then(|w| Some(w.outer_size().ok()?.height as f64 / w.scale_factor().ok()?)).unwrap_or(0.0);
+            if app.state::<Compact>().0.load(SeqCst) && tall > PILL.1 + 4.0 {
+                shape(app, PILL, true);
+            }
+        }
+        Event::Finished { .. } => shape(app, PILL, true),
+        _ => {}
+    }
+    let _ = app.emit("engine", e);
+}
+
+#[tauri::command]
+fn snapshot(engine: State<Engine>) -> Snapshot {
+    let c = engine.config();
+    Snapshot {
+        presets: PRESETS,
+        connected: PRESETS.iter().map(|p| (p.id, p.local || !config::key(p.id).is_empty())).collect(),
+        hotkey: "Ctrl Shift Space",
+        running: engine.running(),
+        voice: engine.voice_on(),
+        voice_ready: c.speech().is_ok(),
+        config: c,
+    }
+}
+
+#[tauri::command]
+fn save_config(engine: State<Engine>, config: Config) -> Res<()> {
+    config.save().map_err(|e| e.to_string())?;
+    engine.set_config(config);
+    Ok(())
+}
+
+/// Checks a key by listing models with it, and only stores it if that works.
+#[tauri::command]
+async fn connect(engine: State<'_, Engine>, provider: String, key: String) -> Res<Vec<String>> {
+    let c = engine.config();
+    let mut m = match c.endpoint(&provider) {
+        Ok(m) => m,
+        Err(e) if key.trim().is_empty() => return Err(e.to_string()),
+        Err(_) => {
+            let p = provider::preset(&provider).ok_or("unknown provider")?;
+            let base = c.bases.get(&provider).cloned().filter(|b| !b.is_empty()).unwrap_or(p.base.into());
+            provider::Model { provider: provider.clone(), wire: p.wire, base, key: String::new(), name: String::new() }
+        }
+    };
+    if !key.trim().is_empty() {
+        m.key = key.trim().into();
+    }
+    let list = provider::list_models(&m).await.map_err(|e| e.to_string())?;
+    if !key.trim().is_empty() {
+        config::set_key(&provider, &key).map_err(|e| e.to_string())?;
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+fn disconnect(provider: String) -> Res<()> {
+    config::set_key(&provider, "").map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn submit(engine: State<Engine>, text: String) {
+    engine.submit(&text);
+}
+
+#[tauri::command]
+fn stop(engine: State<Engine>) {
+    engine.stop();
+}
+
+#[tauri::command]
+fn pause(engine: State<Engine>, on: bool) {
+    engine.pause(on);
+}
+
+#[tauri::command]
+fn approve(engine: State<Engine>, yes: bool) {
+    engine.approve(yes);
+}
+
+#[tauri::command]
+fn voice(engine: State<Engine>, on: bool) {
+    engine.set_voice(on);
+}
+
+#[tauri::command]
+fn forget(engine: State<Engine>) {
+    engine.forget();
+}
+
+/// Lets the status bar take the keyboard while the user types a correction, then hands it back.
+#[tauri::command]
+fn steering(app: AppHandle, on: bool) {
+    let Some(w) = window(&app) else { return };
+    if on {
+        app.state::<Engine>().pause(true);
+        let _ = w.set_focusable(true);
+        let _ = w.set_focus();
+    } else {
+        if let Some(prev) = win::last_external() {
+            win::activate(prev.hwnd);
+        }
+        let _ = w.set_focusable(false);
+        app.state::<Engine>().pause(false);
+    }
+}
+
+#[tauri::command]
+fn home(app: AppHandle) {
+    show_home(&app);
+}
+
+#[tauri::command]
+fn hide(app: AppHandle) {
+    if let Some(w) = window(&app) {
+        let _ = w.hide();
+    }
+}
+
+/// Opens a provider's key page. Takes an id, not a URL, so the page can't open anything else.
+#[tauri::command]
+fn key_page(app: AppHandle, provider: String) -> Res<()> {
+    let p = provider::preset(&provider).filter(|p| !p.key_url.is_empty()).ok_or("no key page")?;
+    app.opener().open_url(p.key_url, None::<&str>).map_err(|e| e.to_string())
+}
+
+fn main() {
+    win::dpi_aware();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_home(app)))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, e| {
+                    if e.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let shown = window(app).is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+                    if app.state::<Engine>().running() {
+                        let _ = app.emit("view", "steer");
+                    } else if shown {
+                        hide(app.clone());
+                    } else {
+                        show_home(app);
+                    }
+                })
+                .build(),
+        )
+        .manage(Compact(AtomicBool::new(false)))
+        .invoke_handler(tauri::generate_handler![
+            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, home, hide, key_page
+        ])
+        .setup(|app| {
+            let h = app.handle().clone();
+            let rt = tauri::async_runtime::handle().inner().clone();
+            app.manage(Engine::new(Config::load(), rt, move |e| on_event(&h, e)));
+
+            let open = MenuItem::with_id(app, "open", "Open SkyShot", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().expect("icon").clone())
+                .tooltip("SkyShot")
+                .menu(&Menu::with_items(app, &[&open, &quit])?)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "open" => show_home(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|t, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        show_home(t.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            if let Err(e) = app.global_shortcut().register(HOTKEY) {
+                eprintln!("{HOTKEY} is taken by another app: {e}");
+            }
+            show_home(app.handle());
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start SkyShot");
+    app.run(|_, _| {});
+}
