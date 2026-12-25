@@ -48,7 +48,7 @@ jobs:
           - **Mac, Apple silicon or Intel:** `SkyShot_*_universal.dmg`. Open it and drag SkyShot into Applications.
           - **Linux with X11:** `.AppImage` runs without installing. `.deb` is for Ubuntu and Debian, `.rpm` for Fedora.
 
-          The installers aren't signed yet, so your system may warn you the first time. [How to open SkyShot](https://github.com/harshsinghsv/skyshot#download)
+          The installers aren't signed yet, so your system may warn you the first time. [How to open SkyShot](https://github.com/harshsinghsv/skyshot#get-skyshot)
           NOTES
       - id: release
         run: |

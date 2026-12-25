@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-26
+
+SkyShot has a new look and takes up far less of your screen.
 
 - A much smaller window. SkyShot is now a small bar at the top of the screen that opens into a compact card when you type, and stays out of the way while it works.
 - The pixel cursor from the website is now the logo in the app too. Its click sparks show what SkyShot is doing.
@@ -8,6 +10,10 @@
 - Approvals, history and settings open from the same place, at the same narrow width.
 - On Windows, clicks beside the bar go to the app underneath.
 - The light look is now the default. Dark and System are still in Settings.
+
+### Good to know
+- Voice with a real microphone and full tasks with each provider still need more testing.
+- On macOS and Linux, clicks right beside the bar don't reach the app underneath yet.
 
 ## [1.0.0] - 2026-12-25
 
