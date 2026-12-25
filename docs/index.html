@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyShot — Open-source desktop agent</title>
+<meta name="description" content="A fast, open source desktop agent for Windows, macOS and Linux. It works your mouse and keyboard with any AI model, and gives way when you interrupt.">
+<meta property="og:title" content="SkyShot: Say it. It's done.">
+<meta property="og:description" content="A fast desktop agent that works your mouse and keyboard, with any AI model you like.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://harshsinghsv.github.io/skyshot/">
+<meta property="og:image" content="https://harshsinghsv.github.io/skyshot/hero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8ccbfa">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="meadow.jpg" as="image">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 5.5Q3 2 6.5 3.5L21 10Q23 11 20 12L14 14L11 21Q10 23 9 20Z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 2.5v19M16.5 7v10M21 10v4"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z" fill="currentColor"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/></symbol>
+</svg>
+
+<header class="hero" id="home">
+  <nav class="wrap" aria-label="Main">
+    <a class="logo" href="#home"><svg viewBox="0 0 32 32" aria-hidden="true"><path id="logo-mark" fill="currentColor" d="M8 26a7 7 0 0 1-1-14A10 10 0 0 1 26.6 14a6.2 6.2 0 0 1-3 12H20l-3-6 6-1-13-9 2 16 3-4 2 4Z"/></svg>SkyShot</a>
+    <a class="opt" href="#demo">Demo</a>
+    <a class="opt" href="#speed">Speed</a>
+    <a class="opt" href="#models">Models</a>
+    <a class="opt" href="#safety">Safety</a>
+    <a class="git" href="https://github.com/harshsinghsv/skyshot" aria-label="SkyShot on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.55 11.55 0 0 0-3.65 22.51c.58.11.79-.25.79-.56v-2.16c-3.21.7-3.89-1.36-3.89-1.36-.53-1.33-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.41-1.26.74-1.55-2.56-.29-5.26-1.28-5.26-5.71 0-1.26.45-2.29 1.19-3.1-.12-.3-.51-1.47.12-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.44-2.7 5.41-5.28 5.7.42.36.79 1.07.79 2.16v3.15c0 .31.21.68.8.56A11.55 11.55 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+    <a class="nav-cta" href="#start">Download</a>
+  </nav>
+  <div class="intro">
+    <div class="platforms">
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 0h7.5v7.5H0zM8.5 0H16v7.5H8.5zM0 8.5h7.5V16H0zM8.5 8.5H16V16H8.5z"/></svg>Windows</span>
+      <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 1c.1 2.6-2 5.1-4.6 5.1-.2-2.5 2.1-5 4.6-5.1Zm4.1 7.4c-1.5-2-3.7-2.4-5.6-1.9l-2.9.9c-1.5.1-2.4-1.1-4.3-1.1-4.8 0-6.8 5.9-4.3 11.4 1 2.4 2.8 5.2 4.7 5.1 1.5-.1 2.1-1 3.9-1s2.4 1 4 1c2 0 3.9-3.1 4.9-5.9-3.8-1.7-4.5-6.2-.4-8.5Z"/></svg>macOS</span>
+      <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1C8 1 7 4 7 8c-1 3-4 6-4 10l-2 3 7 1 2-1h4l2 1 7-1-2-3c0-4-3-7-4-10 0-4-1-7-5-7Zm-1 6a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm4 0a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm-6 3 3-1.7L15 10l-3 1.5zm0 1 3 1.6 3-1.6c3 4 3 8-3 8s-6-4-3-8Z"/></svg>Linux</span>
+    </div>
+    <h1>Say it.<svg class="pointer" viewBox="0 0 32 30" aria-hidden="true" shape-rendering="crispEdges">
+      <g fill="#111315">
+        <path d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/>
+        <path class="rays" d="M1 5h3v1h2v2H3V7H1zM7 0h2v2h1v2H8V3H7zm8 1h2v2h-1v2h-2V3h1zM2 12h2v-1h3v2H5v1H2z"/>
+      </g>
+      <path fill="white" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/>
+      <path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/>
+    </svg>It’s done.</h1>
+    <p>Tell SkyShot what you need, by voice or text. <br>It clicks and types for you across your desktop.</p>
+    <div class="acts">
+      <a class="primary" id="get" href="#start"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span>Get SkyShot</span></a>
+      <a href="#demo" class="secondary"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Try the demo</a>
+    </div>
+    <small>Free and open source · Bring your own model</small>
+  </div>
+</header>
+<main>
+<section class="demo band wrap" id="demo">
+  <h2>Change <svg class="little-mug" viewBox="0 0 20 18" aria-hidden="true" shape-rendering="crispEdges"><path fill="#15191e" d="M1 2h14v2h4v1h1v7h-1v1h-5v2h-2v1H4v-1H2v-2H1zm14 4v5h3V6z" fill-rule="evenodd"/><path fill="#3585fe" d="M3 4h10v9h-2v1H5v-1H3z"/><path fill="#174cb9" d="M11 4h2v9h-2v1H5v-2h6z"/><path fill="#a5eaff" d="M4 5h2v5H4z"/></svg> your mind.</h2>
+  <p class="lede">Watch SkyShot pick out a red mug. <br>Tap “No, the blue one” to change the order in this demo.</p>
+      <div class="says" id="interrupt" role="group" aria-label="Interrupt the demo">
+        <button id="replay"><svg class="ic" aria-hidden="true"><use href="#i-again"/></svg>Replay</button>
+        <button id="blue">“No, the blue one”</button>
+        <button id="wait">“Wait”</button>
+        <button id="stop">“Stop”</button>
+      </div>
+  <div class="desk">
+      <div class="live">
+        <div class="launcher" id="launcher"><b>SkyShot</b><span id="prompt">Order the red mug with a note</span><i class="round"><svg class="ic"><use href="#i-wave"/></svg></i></div>
+        <div class="float" id="float" hidden>
+          <div class="orb" id="orb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></div>
+          <div class="pill">
+            <strong id="status">Working</strong>
+            <button id="hold" aria-label="Pause"><svg class="ic"><use href="#i-pause"/></svg></button>
+            <button id="halt" class="halt" aria-label="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
+          </div>
+          <p class="reply" id="reply" aria-live="polite" hidden></p>
+          <div class="ask" id="ask" role="group" aria-label="Approval needed" hidden>
+            <p>Click “Place order”?</p><button id="no">Don’t</button><button id="yes" class="yes">Allow</button>
+          </div>
+        </div>
+      </div>
+      <div class="win" id="win">
+        <div class="bar" aria-hidden="true">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+          <svg class="ic" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/></svg>
+          <span>plainmugs.example</span>
+          <svg class="sys" viewBox="0 0 74 12"><path d="M1 6.5h10M32.5 1.5h9v9h-9zM63 1.5l9 9m0-9-9 9"/></svg>
+        </div>
+        <div class="shop">
+          <div class="photo" id="photo" aria-hidden="true"></div>
+          <div class="buy">
+            <h3>Everyday mug</h3>
+            <p class="price">$18</p>
+            <p class="colour">Color <b id="item"></b></p>
+            <div class="mugs" id="mugs" role="group" aria-label="Color"></div>
+            <div class="note" id="note" aria-label="Gift note"></div>
+            <button class="order" id="order">Place order</button>
+          </div>
+        </div>
+        <svg class="hand" id="hand" aria-hidden="true"><use href="#arrow" fill="#2f7cf6" stroke="#fff" stroke-width="1.6"/></svg>
+      </div>
+  </div>
+  <p class="caption"><span class="mouse">Move your mouse over the shop to take over. SkyShot resumes when you stop.</span><span class="touch">Tap a color to pick it yourself. No real order will be placed.</span></p>
+</section>
+<div class="features wrap">
+  <section class="feature" id="speed">
+    <div class="story">
+      <h2>Already <br>on the move.</h2>
+      <p>SkyShot clicks as soon as the first instruction arrives, while the model is still writing the next one.</p>
+      <p>For simple requests like “Open Notepad” or “Undo that,” it can skip the model altogether.</p>
+      <details>
+        <summary>How fast was it in testing?</summary>
+        <p>In a Windows test with a scripted reply, the first action finished in <b>512 ms</b>. The full reply took <b>1,200 ms</b>. A live model adds its own thinking time.</p>
+        <p>In the same tests, SkyShot released the keyboard in 3–26 ms after an interruption and stopped in 14–55 ms after two presses of Esc.</p>
+      </details>
+    </div>
+    <div class="painting train" aria-label="Example of the time to complete a first action">
+      <div class="speed-note glass">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/></svg>
+        First action in test <span>512 ms</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="models">
+    <div class="story">
+      <h2>Pick your model.</h2>
+      <p>Choose a cloud provider or run a model on your computer. Switch from the prompt bar whenever you like.</p>
+      <p>Prefer to keep screenshots off? SkyShot can work from a list of buttons and fields with a text-only model.</p>
+      <details>
+        <summary>Which providers work?</summary>
+        <p>Anthropic, OpenAI, Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral and DeepSeek. You can also connect Ollama, LM Studio or a server with an OpenAI-compatible API.</p>
+      </details>
+    </div>
+    <div class="painting balloons">
+      <div class="picker glass" role="group" aria-label="Explore model options">
+        <div class="choices">
+          <button aria-pressed="true" data-source="cloud">Cloud</button>
+          <button aria-pressed="false" data-source="local">Local</button>
+          <button aria-pressed="false" data-source="custom">Custom</button>
+        </div>
+        <p id="source-info" aria-live="polite">Use your API key with a provider like OpenAI, Anthropic or Gemini.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="safety">
+    <div class="story">
+      <h2>You get the<br> final say.</h2>
+      <p>Before sending an email, making a payment, deleting a file or running a terminal command, SkyShot checks for your approval.</p>
+      <p>Keep an eye on important tasks. An unfamiliar button label can slip past the check.</p>
+      <details>
+        <summary>What leaves my computer?</summary>
+        <p>Your chosen model provider receives the screen context it needs. Choose a local model to process screenshots on your own machine. SkyShot stores API keys in your system keychain and won’t type into password fields.</p>
+      </details>
+    </div>
+    <div class="painting lighthouse">
+      <div class="permission glass" role="group" aria-label="Simulated email approval">
+        <span id="mail-label" aria-live="polite">Send this email?</span>
+        <button id="keep">Don’t</button>
+        <button id="approve">Allow</button>
+        <button id="reset-mail" hidden aria-label="Replay email approval"><svg class="ic"><use href="#i-again"/></svg></button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="start" id="start">
+  <div class="install wrap">
+    <h2>Get SkyShot.</h2>
+    <a class="download" id="download" data-file="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span>Download for Windows</span></a>
+    <p class="about" id="about">Version <span data-version>1.0.0</span>, free and open source</p>
+    <ul class="files">
+      <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 0h7.5v7.5H0zM8.5 0H16v7.5H8.5zM0 8.5h7.5V16H0zM8.5 8.5H16V16H8.5z"/></svg><b>Windows</b><span>10 or 11</span><div><a data-file="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe">Installer</a></div></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 1c.1 2.6-2 5.1-4.6 5.1-.2-2.5 2.1-5 4.6-5.1Zm4.1 7.4c-1.5-2-3.7-2.4-5.6-1.9l-2.9.9c-1.5.1-2.4-1.1-4.3-1.1-4.8 0-6.8 5.9-4.3 11.4 1 2.4 2.8 5.2 4.7 5.1 1.5-.1 2.1-1 3.9-1s2.4 1 4 1c2 0 3.9-3.1 4.9-5.9-3.8-1.7-4.5-6.2-.4-8.5Z"/></svg><b>macOS</b><span>11 or later, any Mac</span><div><a data-file="dmg" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_universal.dmg">Disk image</a></div></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1C8 1 7 4 7 8c-1 3-4 6-4 10l-2 3 7 1 2-1h4l2 1 7-1-2-3c0-4-3-7-4-10 0-4-1-7-5-7Zm-1 6a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm4 0a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm-6 3 3-1.7L15 10l-3 1.5zm0 1 3 1.6 3-1.6c3 4 3 8-3 8s-6-4-3-8Z"/></svg><b>Linux</b><span>X11 session</span><div><a data-file="AppImage" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.AppImage">AppImage</a><a data-file="deb" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.deb">.deb</a><a data-file="rpm" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot-1.0.0-1.x86_64.rpm">.rpm</a></div></li>
+    </ul>
+    <details class="first">
+      <summary>Seeing a security warning?</summary>
+      <div>
+        <p>SkyShot isn’t code-signed yet, so your system may not recognize it the first time.</p>
+        <p><b>Windows:</b> choose More info, then Run anyway.</p>
+        <p><b>macOS:</b> close the message, open System Settings, then Privacy &amp; Security, and choose Open Anyway.</p>
+        <p><b>Linux:</b> let the AppImage run as a program first, in its file properties.</p>
+      </div>
+    </details>
+    <p class="next">Then open <b>Connect</b>, pick a model and try “Open Calculator”.</p>
+  </div>
+</section>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="logo" href="#home" aria-label="SkyShot, back to top"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#logo-mark"/></svg>SkyShot</a>
+    <span>MIT license</span>
+    <a href="https://github.com/harshsinghsv/skyshot">GitHub</a>
+    <a href="https://github.com/harshsinghsv/skyshot/releases">All versions</a>
+    <a href="https://github.com/harshsinghsv/skyshot#readme">Docs</a>
+    <a href="https://github.com/harshsinghsv/skyshot/issues">Report a problem</a>
+    <a class="up" href="#home" aria-label="Back to top">↑</a>
+  </div>
+</footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---- the shop ---- */
+const MUGS = { cream: "Cream", red: "Red", blue: "Blue", yellow: "Yellow" };
+$("photo").innerHTML = Object.keys(MUGS).map((k) => `<i data-k="${k}"></i>`).join("");
+$("mugs").innerHTML = Object.entries(MUGS).map(([k, name]) => `<button class="mug" data-k="${k}" aria-label="${name}" aria-pressed="false"></button>`).join("");
+const cards = [...document.querySelectorAll(".mug")];
+const NOTE = "Happy birthday, Sam!";
+let inCart = "";
+const pick = (k) => {
+  inCart = k;
+  for (const c of cards) c.setAttribute("aria-pressed", c.dataset.k === k);
+  for (const i of $("photo").children) i.classList.toggle("on", i.dataset.k === k);
+  $("item").textContent = MUGS[k];
+};
+pick("cream");
+const placed = (yes) => {
+  $("order").textContent = yes ? "Order placed" : "Place order";
+  $("order").classList.toggle("sent", yes);
+};
+
+/* ---- the agent ---- */
+let run = 0, want = "red", live = false, asking = false, paused = false, yielded = false, back = 0, last = "";
+const say = (t) => { last = t; $("reply").textContent = t; $("reply").hidden = !t || asking; };
+const status = (t) => { $("status").textContent = t; };
+const icon = (id, name, label) => { $(id).querySelector("use").setAttribute("href", "#i-" + name); $(id).setAttribute("aria-label", label); };
+const still = (on) => {
+  $("orb").classList.toggle("still", on);
+  $("wait").textContent = paused ? "“Continue”" : "“Wait”";
+  $("wait").disabled = !live || asking;
+  $("stop").disabled = !live;
+};
+const showAsk = (on) => { asking = on; $("ask").hidden = !on; if (on) $("reply").hidden = true; };
+
+// Time only passes while nobody is holding SkyShot back, and a newer run ends an older one.
+const nap = (ms, id) => new Promise((ok, no) => {
+  if (calm) ms = 0;
+  let left = ms, t = performance.now();
+  const tick = () => {
+    const n = performance.now();
+    if (id !== run) return no("superseded");
+    if (!paused && !yielded) left -= n - t;
+    t = n;
+    left <= 0 && !paused && !yielded ? ok() : setTimeout(tick, 25);
+  };
+  tick();
+});
+let target = null;
+const aim = () => {
+  if (!target) return;
+  const w = $("win").getBoundingClientRect(), r = target.getBoundingClientRect();
+  $("hand").style.transform = `translate(${r.left - w.left + r.width * .55}px,${r.top - w.top + r.height * .55}px)`;
+};
+addEventListener("resize", aim);
+const point = async (el, id) => { target = el; aim(); await nap(560, id); };
+const end = (state, text) => {
+  run++; live = paused = yielded = false;
+  $("hand").classList.remove("off");
+  showAsk(false); status(state); say(text); still(true);
+  icon("hold", "again", "Run it again");
+  $("halt").hidden = true;
+};
+async function work(id, keepNote) {
+  live = true; paused = yielded = false;
+  $("launcher").hidden = true; $("float").hidden = false; $("halt").hidden = false;
+  icon("hold", "pause", "Pause"); showAsk(false); still(false); status("Working");
+  try {
+    await nap(500, id);
+    await point(cards.find((c) => c.dataset.k === want), id);
+    pick(want); say("Clicked " + MUGS[want]);
+    await nap(420, id);
+    if (!keepNote || $("note").textContent !== NOTE) {
+      await point($("note"), id);
+      for (let i = 1; i <= NOTE.length; i++) { $("note").textContent = NOTE.slice(0, i); await nap(24, id); }
+      say("Typed the gift note");
+      await nap(420, id);
+    }
+    await point($("order"), id);
+    status("Approval"); showAsk(true); still(true);
+    icon("hold", "again", "Run it again");
+  } catch (e) { if (e !== "superseded") throw e; }
+}
+async function begin() {
+  $("replay").lastChild.textContent = "Replay";
+  const id = ++run;
+  want = "red"; live = paused = yielded = false;
+  $("hand").classList.remove("off");
+  $("wait").disabled = true; $("wait").textContent = "“Wait”"; $("stop").disabled = false;
+  target = null;
+  $("hand").style.removeProperty("transform");
+  pick("cream"); placed(false); $("note").textContent = ""; showAsk(false); say("");
+  $("float").hidden = true; $("launcher").hidden = false;
+  const text = "Order the red mug with a note";
+  try {
+    if (!calm) for (let i = 0; i <= text.length; i++) { $("prompt").textContent = text.slice(0, i) || "What can I do for you?"; await nap(i ? 26 : 700, id); }
+    $("prompt").textContent = text;
+    await nap(450, id);
+    work(id, false);
+  } catch (e) { if (e !== "superseded") throw e; }
+}
+const hold = (on) => {
+  if (!live || asking) return;
+  if (yielded) { clearTimeout(back); yielded = false; $("hand").classList.remove("off"); say(last); }
+  paused = on; still(on);
+  status(on ? "Paused" : "Working");
+  icon("hold", on ? "play" : "pause", on ? "Resume" : "Pause");
+};
+const quit = () => { if (live || asking) end("Stopped", "Stopped. Nothing was ordered."); };
+
+$("replay").onclick = begin;
+$("hold").onclick = () => (!live || asking ? begin() : hold(!paused));
+$("halt").onclick = $("stop").onclick = () => { if (!live) { run++; $("launcher").hidden = true; $("float").hidden = false; end("Stopped", "Stopped. Nothing was ordered."); } else quit(); };
+$("wait").onclick = () => hold(!paused);
+$("blue").onclick = () => {
+  const typed = $("note").textContent === NOTE;
+  want = "blue"; placed(false);
+  const id = ++run;
+  showAsk(false); say("You: No, the blue one");
+  $("hand").classList.remove("off");
+  work(id, typed);
+};
+$("yes").onclick = () => { placed(true); end("Done", "Ordered the " + inCart + " mug."); };
+$("no").onclick = () => end("Stopped", "OK. Nothing was ordered.");
+
+// Taking the mouse, exactly as in the app: it lets go, and carries on a second after you stop.
+$("win").addEventListener("pointermove", (e) => {
+  if (e.pointerType !== "mouse" || !(e.movementX || e.movementY) || !live || asking || paused) return;
+  if (!yielded) {
+    yielded = true; still(true); status("Waiting"); $("hand").classList.add("off");
+    $("reply").hidden = false; $("reply").textContent = "You have the mouse. I’ll carry on when you stop";
+  }
+  clearTimeout(back);
+  const id = run;
+  back = setTimeout(() => {
+    if (id !== run || !yielded) return;
+    yielded = false; still(false); status("Working"); $("hand").classList.remove("off"); say(last);
+  }, 1000);
+});
+for (const c of cards) c.onclick = () => { want = c.dataset.k; pick(want); placed(false); };
+$("order").onclick = () => { { placed(true); $("launcher").hidden = true; $("float").hidden = false; end("Done", "You ordered it yourself."); } };
+// Start when the shop is actually on screen, so nobody scrolls down to a finished demo.
+$("wait").disabled = $("stop").disabled = true;
+if (calm) $("replay").lastChild.textContent = "Run demo";
+const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { seen.disconnect(); if (!run && !calm) begin(); } }, { threshold: .5 });
+seen.observe(document.querySelector(".desk"));
+
+/* These controls only change the illustrations on this page. */
+const sources = {
+  cloud: "Use your API key with a provider like OpenAI, Anthropic or Gemini.",
+  local: "Run Ollama or LM Studio to keep screenshot processing on your computer.",
+  custom: "Enter your server address and choose an OpenAI-compatible model."
+};
+const choices = document.querySelectorAll("[data-source]");
+for (const button of choices) {
+  button.onclick = () => {
+    for (const other of choices) other.setAttribute("aria-pressed", other === button);
+    $("source-info").textContent = sources[button.dataset.source];
+  };
+}
+function previewMail(message) {
+  $("mail-label").textContent = message || "Send this email?";
+  $("keep").hidden = $("approve").hidden = !!message;
+  $("reset-mail").hidden = !message;
+  (message ? $("reset-mail") : $("keep")).focus({preventScroll:true});
+}
+$("keep").onclick = () => previewMail("Draft kept. Nothing sent.");
+$("approve").onclick = () => previewMail("Approved in this demo.");
+$("reset-mail").onclick = () => previewMail();
+
+/* ---- downloads ---- */
+const ua = navigator.userAgent;
+const phone = /Android|iPhone|iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
+const [kind, system] = /Mac/.test(ua) ? ["dmg", "Mac"] : /Linux|X11/.test(ua) ? ["AppImage", "Linux"] : ["exe", "Windows"];
+if (phone) {
+  $("download").hidden = true;
+  $("about").textContent = "SkyShot runs on computers. Open this page on yours to install it.";
+} else {
+  for (const b of [$("download"), $("get")]) {
+    b.dataset.file = kind;
+    b.href = document.querySelector(`.files [data-file="${kind}"]`).href;
+    b.querySelector("span").textContent = "Download for " + system;
+  }
+}
+// The links above already work. This only moves them on when a newer version is out.
+(async () => {
+  try {
+    const r = await fetch("https://api.github.com/repos/harshsinghsv/skyshot/releases/latest");
+    if (!r.ok) return;
+    const { tag_name, assets } = await r.json();
+    const file = (k) => assets.find((a) => a.name.endsWith(k === "exe" ? "x64-setup.exe" : "." + k));
+    const links = [...document.querySelectorAll("[data-file]")];
+    if (!links.every((a) => file(a.dataset.file))) return;
+    for (const a of links) a.href = file(a.dataset.file).browser_download_url;
+    for (const v of document.querySelectorAll("[data-version]")) v.textContent = tag_name.replace(/^v/, "");
+  } catch {}
+})();
+}
+</script>
+</body>
+</html>

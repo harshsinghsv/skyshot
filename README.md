@@ -1,25 +1,27 @@
 <div align="center">
 
+<img src="docs/hero.jpg" width="880" alt="Illustration of SkyShot ordering a mug from a web shop, and asking for approval before it clicks Place order">
+
 # SkyShot
 
 **Say it. It's done.**
 
-A fast desktop agent for Windows, macOS and Linux that works your mouse and keyboard, with any AI model you like.
+A fast desktop agent for Windows, macOS and Linux.<br>It works your mouse and keyboard for you, with any AI model you like.
 
 [![CI](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml/badge.svg)](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<img src="docs/home.jpg" width="640" alt="SkyShot's floating prompt bar, asking What can I do for you?">
+[Website](https://harshsinghsv.github.io/skyshot/) · [Download](#download) · [Using it](#using-it) · [Speed](#how-fast-is-it) · [How it works](#how-it-works) · [Safety](#safety-and-privacy)
 
 </div>
 
-Tell SkyShot what you want by typing or talking. It reads the screen, clicks and types until the job is finished, and shows what it's doing in a small floating pill. Talk over it, or grab the mouse, and it gives way.
+Type or say what you want. SkyShot reads the screen, then clicks and types until it's done. Change your mind halfway, or take the mouse back, and it gives way.
 
-- **Acts while the model is still writing.** Each action runs the moment it arrives, not when the reply ends.
-- **Works with any model.** Anthropic, OpenAI, Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek, Ollama, LM Studio, or any OpenAI-compatible server. Switch from the menu in the prompt bar.
-- **Knows when you're interrupting.** Speak and it holds still. Correct it and it drops the old plan. Move the mouse and it waits.
-- **Does, rather than narrates.** No running commentary. You get one short line at the end.
-- **Asks before anything risky.** Paying, sending, deleting and terminal commands need your OK.
+- **It acts while the model is still writing.** Each action runs the moment it arrives, not when the reply ends.
+- **It works with any model.** Use a cloud provider, or run one on your own computer.
+- **It knows when you're interrupting.** Say "wait" and it waits. Say "no, the blue one" and it drops the old plan.
+- **It does the job without the commentary.** You get one short line at the end.
+- **It asks before anything risky.** Paying, sending, deleting and terminal commands need your OK.
 
 ## Download
 
@@ -49,6 +51,10 @@ When SkyShot opens:
 
 ## Using it
 
+<img src="docs/home.jpg" width="560" alt="SkyShot's floating prompt bar, asking What can I do for you?">
+
+Type in the bar, or click the round button to talk. While SkyShot works, it shrinks to a small pill:
+
 <img src="docs/bar.jpg" width="440" alt="The status pill while SkyShot works, with buttons to talk, type, pause and stop">
 
 | You want to | Do this |
@@ -63,6 +69,12 @@ When SkyShot opens:
 Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use a model at all.
 
 ### Which model?
+
+| Where it runs | Choices |
+| --- | --- |
+| In the cloud, with your key | Anthropic, OpenAI, Google Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek |
+| On your computer | Ollama, LM Studio |
+| Anywhere else | Any server that speaks the OpenAI format |
 
 Pick a fast model that can see images. Most of the time a task takes is the model's time, so this matters more than any other setting. For text-only models, turn off **Send screenshots to the model** and SkyShot works from the list of controls instead.
 
@@ -174,6 +186,8 @@ On Windows, this one checks typing in the real Notepad, using your keyboard for 
 ```powershell
 cargo run --release -p skyshot-engine --example typing
 ```
+
+The [landing page](docs/index.html) is plain HTML and CSS with no build step. To see it, run `python -m http.server --directory docs` and open `http://localhost:8000`.
 
 To add a provider, add an entry to `PRESETS` in [`provider.rs`](crates/engine/src/provider.rs).
 
