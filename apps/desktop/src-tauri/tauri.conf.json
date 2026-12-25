@@ -15,9 +15,10 @@
       {
         "label": "main",
         "title": "SkyShot",
-        "width": 590,
-        "height": 84,
+        "width": 380,
+        "height": 112,
         "center": true,
+        "alwaysOnTop": true,
         "decorations": false,
         "transparent": true,
         "shadow": false,

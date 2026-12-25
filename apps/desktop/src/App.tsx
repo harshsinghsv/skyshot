@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, Config, Outcome, RunState, Snapshot, VoicePhase } from "./api";
-import { Horizon, Mood } from "./Horizon";
 import { Icon } from "./icons";
+import { Logo, Mood } from "./Logo";
 import { Choice, Settings } from "./Settings";
 
 interface Step { label: string; ok: boolean; ms: number }
@@ -15,36 +15,32 @@ interface Task {
   ms: number;
   instant: boolean;
 }
+type Tab = "session" | "settings";
 
 const secs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-const STATE_TEXT: Record<RunState, string> = {
-  thinking: "Looking at the screen",
-  acting: "Working",
-  paused: "Paused",
-  yielded: "You have the mouse. I'll carry on when you stop",
-  hearing: "Listening",
-  approval: "Needs your OK",
+const STATE: Record<RunState, string> = {
+  thinking: "Thinking", acting: "Working", paused: "Paused", yielded: "Your turn", hearing: "Listening", approval: "Approval",
 };
+const OUTCOME: Record<Outcome, string> = { done: "Done", failed: "Couldn't finish", stopped: "Stopped", question: "Question" };
 
-const OUTCOME: Record<Outcome, string> = { done: "Done", failed: "Couldn't finish", stopped: "Stopped", question: "Question for you" };
+/** Must match `transition` on .shell. */
+const MORPH = 280;
 
 export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [view, setView] = useState<"home" | "settings" | "bar">("home");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [state, setState] = useState<RunState>("thinking");
   const [voice, setVoice] = useState<VoicePhase>("off");
   const [ask, setAsk] = useState("");
-  const [typing, setTyping] = useState(false);
-  const prompt = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(true);
+  const [panel, setPanel] = useState<Tab | null>(null);
+  const [seen, setSeen] = useState(true);
   const [draft, setDraft] = useState("");
-  const [voiceKeyboard, setVoiceKeyboard] = useState(false);
   const [picker, setPicker] = useState(false);
   const [toast, setToast] = useState("");
-  const level = useRef(0);
-  const indicator = useRef<HTMLDivElement>(null);
-  const beat = useRef(-1e6);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  const mark = useRef<HTMLDivElement>(null);
   const speak = useRef(false);
 
   const refresh = useCallback(async () => setSnap(await api.snapshot()), []);
@@ -52,6 +48,25 @@ export default function App() {
     setSnap((s) => s && { ...s, config: c });
     await api.saveConfig(c);
   }, []);
+
+  /** Shrinks back to the pill. `back` returns the keyboard to the app the user came from. */
+  const fold = (back: boolean) => {
+    setOpen(false);
+    setPanel(null);
+    setPicker(false);
+    api.steering(false, back);
+  };
+  const type = () => {
+    setPanel(null);
+    setOpen(true);
+    setSeen(true);
+    api.steering(true, false);
+  };
+  const show = (tab: Tab) => {
+    setPicker(false);
+    setPanel(tab);
+    api.steering(true, false);
+  };
 
   useEffect(() => {
     refresh();
@@ -63,10 +78,11 @@ export default function App() {
             setTasks((l) => [...l.slice(-29), { id: e.id, goal: e.goal, plan: "", steps: [], status: "running", message: "", ms: 0, instant: false }]);
             setState("thinking");
             setAsk("");
-            setTyping(false);
-            setToast("");
+            setOpen(false);
+            setPanel(null);
             setPicker(false);
-            setView("bar");
+            setToast("");
+            setSeen(false);
             break;
           case "state":
             setState(e.state);
@@ -76,7 +92,6 @@ export default function App() {
             patch((t) => ({ ...t, plan: e.text }));
             break;
           case "action":
-            beat.current = performance.now();
             patch((t) => ({ ...t, steps: [...t.steps, { label: e.label, ok: e.ok, ms: e.ms }] }));
             break;
           case "steer":
@@ -95,20 +110,27 @@ export default function App() {
             break;
           case "voice":
             setVoice(e.phase);
-            if (e.phase === "off") setVoiceKeyboard(false);
             if (e.phase === "hearing") speechSynthesis.cancel();
-            if (e.phase !== "hearing") level.current = 0;
+            else mark.current?.style.setProperty("--level", "0");
             break;
           case "level":
-            level.current = e.v;
-            indicator.current?.style.setProperty("--level", String(Math.min(1, Math.max(0, e.v))));
+            mark.current?.style.setProperty("--level", String(Math.min(1, Math.max(0, e.v))));
             break;
           case "error":
             setToast(e.message);
             break;
         }
       }),
-      api.onView((v) => (v === "steer" ? startTyping() : (setPicker(false), setView("home"), setTyping(false), refresh()))),
+      api.onView((v) => {
+        if (v === "steer") type();
+        else {
+          setPanel(null);
+          setOpen(true);
+          setSeen(true);
+          refresh();
+          prompt.current?.focus();
+        }
+      }),
     ];
     return () => offs.forEach((o) => o.then((f) => f()));
   }, []);
@@ -132,210 +154,209 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const startTyping = () => {
-    setTyping(true);
-    api.steering(true);
-  };
-  const stopTyping = async (text?: string) => {
-    setTyping(false);
-    setDraft("");
-    await api.steering(false);
-    if (text?.trim()) await api.submit(text);
-  };
-
   const task = tasks[tasks.length - 1];
   const running = task?.status === "running";
+  const ended = !!task && !running && !seen;
+
+  // A finished task stays up long enough to read. A question or a failure waits for the user.
+  useEffect(() => {
+    if (!ended || task.status === "failed" || task.status === "question") return;
+    const t = setTimeout(() => setSeen(true), 8000 + task.message.length * 45);
+    return () => clearTimeout(t);
+  }, [ended, task]);
+
+  const mode = ask ? "ask" : panel ? "panel" : open ? "card" : "pill";
+
+  // Clicking elsewhere puts an unused card away.
+  useEffect(() => {
+    if (mode !== "card" || draft.trim()) return;
+    const away = () => fold(false);
+    addEventListener("blur", away);
+    return () => removeEventListener("blur", away);
+  }, [mode, draft]);
+
+  useEffect(() => {
+    if (picker || (mode !== "card" && mode !== "panel")) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && fold(true);
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [mode, picker]);
+
+  useLayoutEffect(() => {
+    const p = prompt.current;
+    if (!p) return;
+    p.style.height = "0";
+    p.style.height = `${Math.min(p.scrollHeight, 136)}px`;
+  }, [draft, mode, snap]);
+
   const mood: Mood = useMemo(() => {
     if (voice === "hearing" || voice === "transcribing") return "listen";
     if (running) return state === "thinking" ? "think" : state === "acting" ? "act" : "wait";
-    if (view === "bar" && task) return task.status === "failed" ? "bad" : task.status === "question" ? "wait" : "good";
+    if (ended) return task.status === "failed" ? "bad" : task.status === "question" ? "wait" : "good";
     return voice === "listening" ? "listen" : "rest";
-  }, [voice, running, state, view, task]);
+  }, [voice, running, state, ended, task]);
 
-  const panel = view === "settings" || tasks.length > 0;
-  const notice = !!toast && !picker;
-  const listening = !panel && !notice && !picker && !draft && !voiceKeyboard && voice !== "off";
-  useLayoutEffect(() => {
-    if (snap && view !== "bar") api.homeLayout(panel, picker, notice, listening);
-  }, [snap, view, panel, picker, notice, listening]);
+  const reply = mode === "panel" || mode === "ask" || voice === "hearing" ? "" : toast
+    || (mode === "card" ? "" : running ? (state === "yielded" ? "You have the mouse. I'll wait." : "") : ended ? task.message : "");
+  const { face, size, low } = useMorph(mode, reply, !!snap);
 
   if (!snap) return null;
-  const mic = (
-    <button
-      type="button"
-      className={`icon mic ${voice !== "off" ? "live" : ""}`}
-      aria-pressed={voice !== "off"}
-      title={voice !== "off" ? "Stop listening" : "Talk to SkyShot"}
-      onClick={() => api.voice(voice === "off")}
-    >
-      <Icon name={voice !== "off" ? "stop" : draft.trim() || view === "bar" ? "mic" : "wave"} />
-    </button>
-  );
-  const horizon = <Horizon mood={mood} level={level} beat={beat} />;
-  const beacon = (
-    <div ref={indicator} className={`beacon ${mood}`} data-tauri-drag-region aria-hidden="true">
-      <svg viewBox="0 0 24 24"><path d="M4 5.5Q3 2 6.5 3.5L21 10Q23 11 20 12L14 14L11 21Q10 23 9 20Z" /></svg>
-    </div>
-  );
-  if (listening) {
-    return (
-      <main className="overlay" data-tauri-drag-region>
-        {beacon}
-        <div className="pill" data-tauri-drag-region>
-          <button className="icon" title="Type instead" onClick={() => setVoiceKeyboard(true)}><Icon name="type" /></button>
-          <strong role="status" data-tauri-drag-region>{voice === "transcribing" ? "Transcribing" : "Listening"}</strong>
-          {mic}
-        </div>
-      </main>
-    );
-  }
 
-  if (view === "bar" && task) {
-    const lastStep = task.steps[task.steps.length - 1];
-    let title: string;
-    let sub: string;
-    if (running) {
-      title = state === "acting" && lastStep ? lastStep.label : STATE_TEXT[state];
-      if (state === "thinking" && lastStep) title = lastStep.label;
-      sub = task.plan || task.goal;
-    } else {
-      title = task.message || OUTCOME[task.status as Outcome];
-      const n = task.steps.length;
-      sub = [task.message && OUTCOME[task.status as Outcome], n > 0 && `${n} action${n === 1 ? "" : "s"}`, secs(task.ms), task.instant && "no model needed"].filter(Boolean).join(" · ");
-    }
-    const phase: Record<RunState, string> = {
-      thinking: "Thinking", acting: "Working", paused: "Paused", yielded: "Waiting",
-      hearing: "Listening", approval: "Approval",
-    };
-    const status = ask ? "Approval" : voice === "hearing" ? "Listening"
-      : running ? phase[state] : OUTCOME[task.status as Outcome];
-    if (voice === "hearing") title = "Listening";
-    if (toast) [title, sub] = [toast, "Voice"];
-
-    return (
-      <main className="overlay bar" data-tauri-drag-region>
-        {beacon}
-        <div className={`pill ${typing ? "editing" : ""}`} data-tauri-drag-region>
-          {mic}
-          {typing ? (
-            <form className="bar-type" onSubmit={(e) => { e.preventDefault(); stopTyping(draft); }}>
-              <input autoFocus aria-label="Message" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Escape" && stopTyping()} placeholder={running ? "Change what I'm doing" : "What next?"} />
-              <button className="icon solid" title="Send"><Icon name="send" /></button>
-            </form>
-          ) : (
-            <>
-              <strong data-tauri-drag-region title={sub}>{status}</strong>
-              <button className="icon" title="Type a message" onClick={startTyping}><Icon name="type" /></button>
-              {running ? (
-                <>
-                  <button className="icon" title={state === "paused" ? "Resume" : "Pause"} onClick={() => api.pause(state !== "paused")}>
-                    <Icon name={state === "paused" ? "play" : "pause"} />
-                  </button>
-                  <button className="icon solid" title="Stop (Esc twice)" onClick={() => api.stop()}><Icon name="stop" /></button>
-                </>
-              ) : (
-                <>
-                  <button className="icon" title="Open SkyShot" onClick={() => api.home()}><Icon name="expand" /></button>
-                  <button className="icon" title={`Hide (${snap.hotkey} brings it back)`} onClick={() => api.hide()}><Icon name="close" /></button>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        {!ask && !typing && title !== status && <p className="reply" role="status" title={sub}>{title}</p>}
-        {ask && (
-          <div className="ask" role="alertdialog" aria-label="Approval needed">
-            <p>{ask}</p>
-            <button className="btn" onClick={() => api.approve(false)}>Don't</button>
-            <button className="btn primary" onClick={() => api.approve(true)}>Allow</button>
-          </div>
-        )}
-      </main>
-    );
-  }
-
-  const send = (text: string) => {
+  const send = async (text: string) => {
     if (!text.trim()) return;
     setDraft("");
+    setOpen(false);
+    if (running) await api.steering(false, true);
     api.submit(text);
   };
-
-  const modelPicker = snap.connected[snap.config.provider] ? (
-    <ModelPicker snap={snap} save={save} open={picker} setOpen={setPicker} onPicked={() => prompt.current?.focus()} />
-  ) : view !== "settings" && (
-    <button className="chip" title="Connect a model" onClick={() => setView("settings")}>{panel ? "Connect a model" : "Connect"} <Icon name="down" size={15} /></button>
-  );
-  const close = <button type="button" className="icon" title="Close to tray" onClick={() => api.hide()}><Icon name="close" /></button>;
-  const input = (
-    <input
-      ref={prompt}
-      autoFocus
-      aria-label="What should SkyShot do?"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      placeholder={voice === "off" ? "What can I do for you?" : voice === "transcribing" ? "Transcribing…" : "Listening…"}
-    />
-  );
-  const actions = (
-    <>
-      {mic}
-      {draft.trim() && <button className="icon solid" title="Send" type="submit"><Icon name="send" /></button>}
-    </>
+  const connected = snap.connected[snap.config.provider];
+  const micOn = voice !== "off";
+  const mic = (cls = "") => (
+    <button type="button" className={`icon ${cls} ${micOn ? "live" : ""}`} aria-pressed={micOn} title={micOn ? "Stop listening" : "Talk to SkyShot"}
+      onClick={() => { if (!micOn && mode === "card" && !draft.trim()) fold(true); api.voice(!micOn); }}>
+      <Icon name={micOn ? "stop" : "wave"} />
+    </button>
   );
 
-  if (!panel) {
-    return (
-      <main className={`launcher ${picker || notice ? "expanded" : ""}`} data-tauri-drag-region>
-        <div className="strip" data-tauri-drag-region>
-          {modelPicker}
-          <form className="composer" onSubmit={(e) => { e.preventDefault(); send(draft); }}>
-            {input}
-            {actions}
-          </form>
-          <button className="icon" title="Settings" onClick={() => setView("settings")}><Icon name="gear" /></button>
-          {close}
+  let label = "SkyShot";
+  if (voice === "hearing") label = "Listening";
+  else if (voice === "transcribing") label = "Got it";
+  else if (running) label = STATE[state];
+  else if (ended) label = OUTCOME[task.status as Outcome];
+  else if (voice === "listening") label = "Listening";
+  else if (!connected) label = "Connect";
+  const detail = running ? task.steps[task.steps.length - 1]?.label || task.plan || task.goal
+    : ended ? [`${task.steps.length} action${task.steps.length === 1 ? "" : "s"}`, secs(task.ms), task.instant && "no model needed"].filter(Boolean).join(" · ")
+    : `${snap.hotkey} opens SkyShot`;
+
+  let content;
+  if (mode === "ask") {
+    content = (
+      <div className="ask-in" role="alertdialog" aria-label="Approval needed" data-tauri-drag-region>
+        <p>{ask}</p>
+        <div>
+          <button className="btn" onClick={() => api.approve(false)}>Don't</button>
+          <button className="btn primary" onClick={() => api.approve(true)}>Allow</button>
         </div>
-        {notice && <p className="toast" role="alert">{toast}</p>}
-      </main>
+      </div>
+    );
+  } else if (mode === "panel") {
+    content = (
+      <div className="panel-in">
+        <header data-tauri-drag-region>
+          <Choice value={panel!} set={setPanel} options={[["session", "Session"], ["settings", "Settings"]]} />
+          <button className="icon" title="Close" onClick={() => fold(true)}><Icon name="close" /></button>
+        </header>
+        {panel === "settings" ? <Settings snap={snap} save={save} refresh={refresh} />
+          : <div className="feed"><History tasks={tasks} clear={() => { setTasks([]); api.forget(); }} /></div>}
+      </div>
+    );
+  } else if (mode === "card") {
+    content = (
+      <form className="card-in" onSubmit={(e) => { e.preventDefault(); send(draft); }} data-tauri-drag-region>
+        <textarea
+          ref={prompt}
+          autoFocus
+          rows={1}
+          aria-label={running ? "Change what SkyShot is doing" : "What should SkyShot do?"}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft); } }}
+          placeholder={running ? "Change what I'm doing" : "What can I do for you?"}
+        />
+        <div className="tools" data-tauri-drag-region>
+          {connected ? <ModelPicker snap={snap} save={save} open={picker} setOpen={setPicker} onPicked={() => prompt.current?.focus()} />
+            : <button type="button" className="chip" onClick={() => show("settings")}>Connect a model</button>}
+          <span className="gap" data-tauri-drag-region />
+          <button type="button" className="icon" title="Session and settings" onClick={() => show(connected ? "session" : "settings")}><Icon name="gear" /></button>
+          {mic()}
+          <button className="icon solid" title="Send" type="submit" disabled={!draft.trim()}><Icon name="send" /></button>
+        </div>
+      </form>
+    );
+  } else {
+    content = (
+      <div className={reply ? "talk" : ""} data-tauri-drag-region>
+      <div className="pill-in" title={detail} data-tauri-drag-region>
+        <div className="swap" data-tauri-drag-region>
+          <strong role="status">{label}</strong>
+          <span className="more">
+            <button className="icon" title={running ? "Type a change" : "Type"} onClick={type}><Icon name="type" /></button>
+            {running ? (
+              <>
+                <button className={`icon ${micOn ? "live" : ""}`} aria-pressed={micOn} title={micOn ? "Stop listening" : "Talk to SkyShot"} onClick={() => api.voice(!micOn)}><Icon name="mic" /></button>
+                <button className="icon" title={state === "paused" ? "Resume" : "Pause"} onClick={() => api.pause(state !== "paused")}><Icon name={state === "paused" ? "play" : "pause"} /></button>
+              </>
+            ) : (
+              <>
+                <button className="icon" title="Session and settings" onClick={() => show(connected ? "session" : "settings")}><Icon name="gear" /></button>
+                <button className="icon" title={`Hide (${snap.hotkey} brings it back)`} onClick={() => api.hide()}><Icon name="close" /></button>
+              </>
+            )}
+          </span>
+        </div>
+        {running ? <button className="icon solid" title="Stop (Esc twice)" onClick={() => api.stop()}><Icon name="stop" /></button> : mic("solid")}
+      </div>
+      {reply && <p className={`reply ${toast ? "bad" : ""}`} role={toast ? "alert" : "status"}>{reply}</p>}
+      </div>
     );
   }
+
   return (
-    <main className="home panel" data-tauri-drag-region>
-      <header data-tauri-drag-region>
-        {view === "settings" && <button className="icon" title="Back" onClick={() => setView("home")}><Icon name="back" /></button>}
-        <h1 data-tauri-drag-region>{view === "settings" ? "Settings" : "SkyShot"}</h1>
-        <span className="gap" data-tauri-drag-region />
-        {modelPicker}
-        {view !== "settings" && <button className="icon" title="Settings" onClick={() => setView("settings")}><Icon name="gear" /></button>}
-        {close}
-      </header>
-      {view === "settings" ? (
-        <Settings snap={snap} save={save} refresh={refresh} />
-      ) : (
-        <>
-          <div className="feed">
-            <History tasks={tasks} clear={() => { setTasks([]); api.forget(); }} />
-          </div>
-          <form className="composer" onSubmit={(e) => { e.preventDefault(); send(draft); }} data-tauri-drag-region>
-            <div className="composer-row" data-tauri-drag-region>
-              {input}
-              {actions}
-            </div>
-          </form>
-          {mood !== "rest" && horizon}
-          {notice && <p className="toast" role="alert">{toast}</p>}
-        </>
-      )}
+    <main className={low ? "low" : ""}>
+      <div className={`shell ${mode}`} style={size}>
+        <Logo ref={mark} mood={mood} beat={running ? task.steps.length : 0} />
+        <div className="face" key={mode} ref={face}>{content}</div>
+      </div>
     </main>
   );
 }
 
+/**
+ * Measures what is showing, animates the shell to that size, and fits the window around it.
+ * The window grows before the animation and shrinks after it, so nothing is ever cut off.
+ */
+function useMorph(mode: string, reply: string, ready: boolean) {
+  const face = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  const [low, setLow] = useState(false);
+  const now = useRef([0, 0]);
+  const timer = useRef(0);
+
+  useLayoutEffect(() => {
+    if (!ready || !face.current) return;
+    const measure = () => {
+      const f = face.current;
+      if (!f) return;
+      const { offsetWidth: width, offsetHeight: height } = f;
+      setSize((s) => (s?.width === width && s.height === height ? s : { width, height }));
+      // Room for the shadow: 14 at each side, 8 above and 18 below.
+      const want = [width + 28, height + 26];
+      const fit = ([w, h]: number[]) => {
+        now.current = [w, h];
+        api.fit(w, h).then(setLow);
+      };
+      const [w, h] = now.current;
+      clearTimeout(timer.current);
+      if (want[0] > w || want[1] > h) fit([Math.max(want[0], w), Math.max(want[1], h)]);
+      if (want[0] < now.current[0] || want[1] < now.current[1]) timer.current = window.setTimeout(() => fit(want), MORPH + 40);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(face.current);
+    return () => ro.disconnect();
+  }, [mode, reply, ready]);
+
+  return { face, size, low };
+}
+
 function History({ tasks, clear }: { tasks: Task[]; clear: () => void }) {
   const [open, setOpen] = useState<number | null>(tasks[tasks.length - 1]?.id ?? null);
+  if (!tasks.length) return <p className="empty">Nothing yet. What you ask for shows up here.</p>;
   return (
     <div className="history">
       <div className="history-head">
-        <h2>This session</h2>
+        <h2>{tasks.length} task{tasks.length === 1 ? "" : "s"}</h2>
         <button className="btn quiet" onClick={clear}>Clear</button>
       </div>
       {[...tasks].reverse().map((t) => (
@@ -404,8 +425,7 @@ function ModelPicker({ snap, save, open, setOpen, onPicked }: { onPicked: () => 
 
   return (
     <div className="picker" ref={box}>
-      <button className="chip" title={config.models[config.provider] || "Choose a model"} aria-expanded={open} onClick={() => { setProvider(config.provider); setOpen(!open); }}>
-        <span className="wordmark">SkyShot</span>
+      <button type="button" className="chip" title={config.models[config.provider] || "Choose a model"} aria-expanded={open} onClick={() => { setProvider(config.provider); setOpen(!open); }}>
         <span className="model-name">{config.models[config.provider] || `Pick a ${name} model`}</span>
         <Icon name="down" size={14} />
       </button>
@@ -417,14 +437,18 @@ function ModelPicker({ snap, save, open, setOpen, onPicked }: { onPicked: () => 
             aria-label="Find a model"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && (shown[0] || q.trim()) && pick(shown[0] ?? q.trim())}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault(); // it sits inside the prompt's form
+              if (shown[0] || q.trim()) pick(shown[0] ?? q.trim());
+            }}
             placeholder="Find a model, or type its exact name"
             spellCheck={false}
           />
           <div className="menu-list">
             {err ? <p className="note bad">{err}</p> : !list ? <p className="note">Loading models</p> : shown.length === 0 ? <p className="note">{q ? `Press Enter to use “${q}”` : "No models found"}</p> : null}
             {shown.map((m) => (
-              <button key={m} className={provider === config.provider && m === config.models[provider] ? "on" : ""} onClick={() => pick(m)}>
+              <button type="button" key={m} className={provider === config.provider && m === config.models[provider] ? "on" : ""} onClick={() => pick(m)}>
                 {m}
                 {provider === config.provider && m === config.models[provider] && <Icon name="check" size={15} />}
               </button>

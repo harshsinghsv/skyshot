@@ -64,10 +64,9 @@ export const api = {
   approve: (yes: boolean) => invoke<void>("approve", { yes }),
   voice: (on: boolean) => invoke<void>("voice", { on }),
   forget: () => invoke<void>("forget"),
-  steering: (on: boolean) => invoke<void>("steering", { on }),
-  home: () => invoke<void>("home"),
-  homeLayout: (panel: boolean, picker: boolean, notice: boolean, listening: boolean) =>
-    invoke<void>("home_layout", { panel, picker, notice, listening }),
+  steering: (on: boolean, back: boolean) => invoke<void>("steering", { on, back }),
+  /** Fits the window around what is showing. True when it sits in the lower half of the screen. */
+  fit: (width: number, height: number) => invoke<boolean>("fit", { width, height }),
   hide: () => invoke<void>("hide"),
   keyPage: (provider: string) => invoke<void>("key_page", { provider }),
   onEngine: (f: (e: EngineEvent) => void) => listen<EngineEvent>("engine", (e) => f(e.payload)),

@@ -67,6 +67,16 @@ fn run(args: &[&str]) -> bool {
     Command::new("/usr/bin/open").args(args).status().is_ok_and(|s| s.success())
 }
 
+/// Only Windows has built-in programs that start without the app they stand for.
+pub fn missing(_target: &str) -> bool {
+    false
+}
+
+/// Only Windows answers a missing app with a window of its own.
+pub fn asks_for_app(_process: &str) -> bool {
+    false
+}
+
 pub fn launch(id: &str) -> bool {
     run(&[id])
 }

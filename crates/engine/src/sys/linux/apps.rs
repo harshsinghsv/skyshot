@@ -142,6 +142,16 @@ fn start(program: &str, args: &[String]) -> bool {
     }
 }
 
+/// Only Windows has built-in programs that start without the app they stand for.
+pub fn missing(_target: &str) -> bool {
+    false
+}
+
+/// Only Windows answers a missing app with a window of its own.
+pub fn asks_for_app(_process: &str) -> bool {
+    false
+}
+
 pub fn launch(id: &str) -> bool {
     let Some(e) = std::fs::read_to_string(id).ok().and_then(|t| parse(&t)) else { return false };
     let w = words(&e.exec);

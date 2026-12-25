@@ -3,6 +3,7 @@
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_ANY};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem, ShellExecuteW, KF_FLAG_DEFAULT,
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
@@ -92,6 +93,21 @@ fn shell_open(target: &str, args: Option<&str>) -> bool {
 
 pub fn launch(id: &str) -> bool {
     shell_open(&format!("shell:AppsFolder\\{id}"), None)
+}
+
+/// `calc.exe` only passes on to the Calculator app. Without that app it still starts happily,
+/// and Windows then asks for something that opens "ms-calculator" links.
+pub fn missing(target: &str) -> bool {
+    target == "calc.exe" && !handles("ms-calculator")
+}
+
+fn handles(scheme: &str) -> bool {
+    unsafe { RegGetValueW(HKEY_CLASSES_ROOT, &HSTRING::from(scheme), w!("URL Protocol"), RRF_RT_ANY, None, None, None) }.is_ok()
+}
+
+/// Windows asking which app to use, or offering the Store: nothing was opened.
+pub fn asks_for_app(process: &str) -> bool {
+    process == "openwith"
 }
 
 /// Opens a program, folder or address the way a double-click would.

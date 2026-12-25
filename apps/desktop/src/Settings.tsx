@@ -18,7 +18,7 @@ export function Choice<T extends string>({ value, set, options }: { value: T; se
   return (
     <div className="choice" role="radiogroup">
       {options.map(([v, l]) => (
-        <button key={v} role="radio" aria-checked={v === value} className={v === value ? "on" : ""} onClick={() => set(v)}>
+        <button type="button" key={v} role="radio" aria-checked={v === value} className={v === value ? "on" : ""} onClick={() => set(v)}>
           {l}
         </button>
       ))}
@@ -47,7 +47,7 @@ function Provider({ p, snap, save, refresh }: { p: Preset; snap: Snapshot; save:
       await save({ ...next, provider: p.id, models: { ...config.models, ...(model ? { [p.id]: model } : {}) } });
       await refresh();
       setKey("");
-      setNote({ ok: true, text: model ? `Connected. Using ${model}.` : `Connected. ${list.length} models available: pick one from the menu at the top.` });
+      setNote({ ok: true, text: model ? `Connected. Using ${model}.` : `Connected. ${list.length} models available: pick one in the box where you type.` });
     } catch (e) {
       setNote({ ok: false, text: String(e) });
     }

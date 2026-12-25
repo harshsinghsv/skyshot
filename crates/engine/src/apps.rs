@@ -100,17 +100,23 @@ pub fn resolve(name: &str) -> Option<Target> {
 }
 
 pub fn open(name: &str) -> Result<(), String> {
+    let find = || resolve(name).filter(|t| !matches!(t, Target::BuiltIn(b) if sys::missing(b)));
     // Not found? It may have been installed since SkyShot started.
-    let target = resolve(name).or_else(|| {
+    let target = find().or_else(|| {
         load_index();
-        resolve(name)
+        find()
     });
     let ok = match target {
         Some(Target::App(id)) => sys::launch(&id),
         Some(Target::BuiltIn(t)) => sys::open(t),
-        None => return Err(format!("no installed app is called \"{name}\"")),
+        None => return Err(format!("I couldn't find an app called \"{name}\" on this computer.")),
     };
     if ok { Ok(()) } else { Err(format!("The system couldn't start \"{name}\"")) }
+}
+
+/// Whether the window that came up is the system saying it has no app for this.
+pub fn asks_for_app(process: &str) -> bool {
+    sys::asks_for_app(process)
 }
 
 pub fn site(name: &str) -> Option<String> {
@@ -188,6 +194,19 @@ mod tests {
         assert_eq!(find("my WhatsApp app", &l).unwrap(), "whatsapp");
         assert!(matches!(resolve("my browser"), Some(Target::BuiltIn(u)) if u.starts_with("https")));
         assert!(matches!(resolve("Downloads folder"), Some(Target::BuiltIn("shell:Downloads" | "~/Downloads"))));
+    }
+
+    #[test]
+    fn a_missing_app_is_an_error() {
+        assert!(open("some app nobody has").is_err());
+        #[cfg(windows)]
+        {
+            // The real thing on this computer: these two always have to agree.
+            assert!(!sys::missing("notepad.exe") && !sys::missing("ms-settings:"));
+            if sys::missing("calc.exe") && find("calculator", &sys::scan()).is_none() {
+                assert!(open("calculator").unwrap_err().contains("calculator"));
+            }
+        }
     }
 
     #[test]

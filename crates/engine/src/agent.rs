@@ -277,6 +277,7 @@ impl Engine {
     async fn run_instant(&self, list: Vec<Action>, run: &mut Run) -> (&'static str, String) {
         run.view.win = win::foreground();
         let last = list.len();
+        let mut say = String::new();
         for (i, a) in list.into_iter().enumerate() {
             // Let the user finish with the mouse, but don't type into a window they switched to.
             if !matches!(a, Action::Open { .. } | Action::Url { .. }) && self.0.gate.yielding() {
@@ -291,6 +292,8 @@ impl Engine {
             }
             let (note, flow) = self.perform(&a, run).await;
             match flow {
+                // No model is there to read the note, so the user has to.
+                Flow::Next if matches!(a, Action::Open { .. }) => say = note,
                 Flow::Next => {}
                 Flow::End(s, m) => return (s, m),
                 Flow::Relook if self.0.gate.stopped() => return ("stopped", String::new()),
@@ -301,7 +304,7 @@ impl Engine {
                 run.view.win = win::foreground();
             }
         }
-        ("done", String::new())
+        ("done", say)
     }
 
     async fn think_and_act(
@@ -869,7 +872,14 @@ impl Engine {
         while t0.elapsed() < Duration::from_secs(6) {
             gate.sleep_hands_free(25, epoch)?;
             let now = win::foreground_hwnd();
-            if now != 0 && now != before && !win::is_own(now) && win::info(now).is_some_and(|w| !w.title.is_empty()) {
+            if now == 0 || now == before || win::is_own(now) {
+                continue;
+            }
+            let Some(w) = win::info(now) else { continue };
+            if apps::asks_for_app(&w.process) {
+                return Err(HandError::Bad(format!("\"{app}\" didn't open. The system is asking which app to use for it, so it may not be installed.")));
+            }
+            if !w.title.is_empty() {
                 // Focus lands a beat after the window does.
                 let t1 = Instant::now();
                 while t1.elapsed() < Duration::from_millis(700) {
@@ -881,7 +891,7 @@ impl Engine {
                 return Ok(String::new());
             }
         }
-        Ok(format!("{app} was started, but no new window has come to the front yet."))
+        Ok(format!("I asked for \"{app}\" to open, but no new window has come up."))
     }
 
     // ---- voice ----

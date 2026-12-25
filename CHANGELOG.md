@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- A much smaller window. SkyShot is now a small bar at the top of the screen that opens into a compact card when you type, and stays out of the way while it works.
+- The pixel cursor from the website is now the logo in the app too. Its click sparks show what SkyShot is doing.
+- Asking for an app that isn't installed now says so. "Open calculator" used to report "Done" on a PC without Calculator.
+- Approvals, history and settings open from the same place, at the same narrow width.
+- On Windows, clicks beside the bar go to the app underneath.
+- The light look is now the default. Dark and System are still in Settings.
+
 ## [1.0.0] - 2026-12-25
 
 The first release of SkyShot, a fast desktop agent that works your mouse and keyboard with any AI model you like.

@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use skyshot_engine::provider::{self, Preset, PRESETS};
@@ -13,16 +13,25 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 const HOTKEY: &str = "ctrl+shift+space";
-const HOME: (f64, f64) = (590.0, 84.0);
-const LISTEN: (f64, f64) = (208.0, 124.0);
-const PANEL: (f64, f64) = (760.0, 600.0);
-const PILL: (f64, f64) = (438.0, 198.0);
-const ASK: (f64, f64) = (438.0, 282.0);
+/// The window is always this wide, so it never has to move sideways. Only what shows takes clicks.
+const WIDTH: f64 = 380.0;
 
 type Res<T> = Result<T, String>;
 
-/// Whether the window is currently the small status bar.
-struct Compact(AtomicBool);
+#[derive(Clone, Copy)]
+struct Spot {
+    /// Where the window was last put. Anywhere else means the user or a dodge moved it.
+    y: i32,
+    /// The edge that stays still as the window grows and shrinks: its bottom when `low`.
+    edge: i32,
+    low: bool,
+}
+
+struct Shown {
+    /// What the page last asked to show, in points.
+    size: (f64, f64),
+    spot: Option<Spot>,
+}
 
 #[derive(Serialize)]
 struct Snapshot {
@@ -40,37 +49,63 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
-/// Keep the prompt centered and the floating controls near the top of the desktop.
-fn shape(app: &AppHandle, size: (f64, f64), compact: bool) {
-    let Some(w) = window(app) else { return };
-    let was = app.state::<Compact>().0.swap(compact, SeqCst);
-    let _ = w.set_focusable(!compact);
-    let _ = w.set_always_on_top(compact);
-    let Ok(Some(m)) = w.current_monitor() else { return };
+/// Sizes the window. A hidden one starts at the top center; a visible one stays where the user
+/// or a dodge put it, and grows away from the nearer edge. True when that is the lower one.
+fn place(app: &AppHandle) -> bool {
+    let Some(w) = window(app) else { return false };
+    let shown = app.state::<Mutex<Shown>>();
+    let mut shown = shown.lock().unwrap();
+    let (width, height) = shown.size;
+    let Ok(Some(m)) = w.current_monitor() else { return false };
     let s = m.scale_factor();
     let area = m.work_area();
-    let (pw, ph) = ((size.0 * s) as i32, (size.1 * s) as i32);
-    let old = w.outer_position().ok().zip(w.outer_size().ok());
-    let pos = match old {
-        // Growing or shrinking in place keeps the bar where the user (or a dodge) put it.
-        Some((p, o)) if was && compact => {
-            let top_half = p.y + (o.height as i32) / 2 < area.position.y + area.size.height as i32 / 2;
-            PhysicalPosition::new(p.x, if top_half { p.y } else { p.y + o.height as i32 - ph })
+    let (top, tall) = (area.position.y, area.size.height as i32);
+    let (pw, ph) = ((WIDTH * s).round() as i32, (height * s).ceil() as i32);
+    let old = w.outer_position().ok().zip(w.outer_size().ok()).filter(|_| w.is_visible().unwrap_or(false));
+    let (x, spot) = match old {
+        Some((p, o)) => {
+            let spot = shown.spot.filter(|s| s.y == p.y).unwrap_or_else(|| {
+                let low = p.y + o.height as i32 / 2 > top + tall / 2;
+                Spot { y: p.y, edge: if low { p.y + o.height as i32 } else { p.y }, low }
+            });
+            let y = if spot.low { spot.edge - ph } else { spot.edge };
+            (p.x, Spot { y: y.min(top + tall - ph).max(top), ..spot })
         }
-        _ => {
-            let x = area.position.x + (area.size.width as i32 - pw) / 2;
-            let free = area.size.height as i32 - ph;
-            PhysicalPosition::new(x, area.position.y + if compact || size == LISTEN { (18.0 * s) as i32 } else { free / 2 })
+        None => {
+            let y = top + (4.0 * s) as i32;
+            (area.position.x + (area.size.width as i32 - pw) / 2, Spot { y, edge: y, low: false })
         }
     };
-    let _ = w.set_size(LogicalSize::new(size.0, size.1));
-    let _ = w.set_position(pos);
+    shown.spot = Some(spot);
+    drop(shown);
+    let pos = PhysicalPosition::new(x, spot.y);
+    let _ = w.set_size(LogicalSize::new(WIDTH, height));
+    if w.outer_position().ok() != Some(pos) {
+        let _ = w.set_position(pos);
+    }
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        let cut = ((WIDTH - width.min(WIDTH)) / 2.0 * s) as i32;
+        win::clip(h.0 as isize, win::Rect { x: cut, y: 0, w: pw - 2 * cut, h: ph });
+    }
+    #[cfg(not(windows))]
+    let _ = width;
+    spot.low
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = window(app) {
+        if !w.is_visible().unwrap_or(false) {
+            place(app);
+            let _ = w.show();
+        }
+    }
 }
 
 fn show_home(app: &AppHandle) {
-    shape(app, HOME, false);
+    show(app);
     if let Some(w) = window(app) {
-        let _ = w.show();
+        let _ = w.set_focusable(true);
         let _ = w.unminimize();
         let _ = w.set_focus();
         let _ = w.emit("view", "home");
@@ -79,24 +114,17 @@ fn show_home(app: &AppHandle) {
 }
 
 fn on_event(app: &AppHandle, e: Event) {
-    // The page hears first, so it is already redrawing when the window changes size.
+    // The page hears first, so it is already redrawing when the window changes.
     let _ = app.emit("engine", &e);
     match &e {
         Event::Started { .. } => {
-            shape(app, PILL, true);
             if let Some(w) = window(app) {
-                let _ = w.show();
+                let _ = w.set_focusable(false);
             }
+            show(app);
         }
-        Event::Approval { .. } => shape(app, ASK, true),
-        Event::State { state } if *state != "approval" => {
-            let tall = window(app).and_then(|w| Some(w.outer_size().ok()?.height as f64 / w.scale_factor().ok()?)).unwrap_or(0.0);
-            if app.state::<Compact>().0.load(SeqCst) && tall > PILL.1 + 4.0 {
-                shape(app, PILL, true);
-            }
-        }
-        // A reply of more than two lines needs the taller window.
-        Event::Finished { message, .. } => shape(app, if message.chars().count() > 90 { ASK } else { PILL }, true),
+        // A question nobody can see would leave the task waiting for ever.
+        Event::Approval { .. } => show(app),
         _ => {}
     }
 }
@@ -181,16 +209,17 @@ fn forget(engine: State<Engine>) {
     engine.forget();
 }
 
-/// Lets the status bar take the keyboard while the user types a correction, then hands it back.
+/// Lets the bar take the keyboard while the user types, then gives it up. `back` returns it to
+/// the app the user came from; without it, they have already clicked somewhere else.
 #[tauri::command]
-fn steering(app: AppHandle, on: bool) {
+fn steering(app: AppHandle, on: bool, back: bool) {
     let Some(w) = window(&app) else { return };
     if on {
         app.state::<Engine>().pause(true);
         let _ = w.set_focusable(true);
         let _ = w.set_focus();
     } else {
-        if let Some(prev) = win::last_external() {
+        if let Some(prev) = back.then(win::last_external).flatten() {
             win::activate(prev.hwnd);
         }
         let _ = w.set_focusable(false);
@@ -199,43 +228,9 @@ fn steering(app: AppHandle, on: bool) {
 }
 
 #[tauri::command]
-fn home_layout(app: AppHandle, panel: bool, picker: bool, notice: bool, listening: bool) {
-    if app.state::<Compact>().0.load(SeqCst) {
-        return;
-    }
-    let size = if listening {
-        LISTEN
-    } else if panel {
-        PANEL
-    } else if picker {
-        (HOME.0, 458.0)
-    } else if notice {
-        (HOME.0, HOME.1 + 74.0)
-    } else {
-        HOME
-    };
-    let Some(w) = window(&app) else { return };
-    let Ok(scale) = w.scale_factor() else { return };
-    let Ok(old) = w.outer_size() else { return };
-    // Keep the prompt in place when its menu opens. Recenter only for full panels.
-    if (old.width as f64 / scale - size.0).abs() > 1.0 {
-        shape(&app, size, false);
-    } else if (old.height as f64 / scale - size.1).abs() > 1.0 {
-        let _ = w.set_size(LogicalSize::new(size.0, size.1));
-        if let (Ok(Some(m)), Ok(pos)) = (w.current_monitor(), w.outer_position()) {
-            let area = m.work_area();
-            let bottom = area.position.y + area.size.height as i32;
-            let y = (bottom - (size.1 * scale).ceil() as i32).max(area.position.y);
-            if pos.y > y {
-                let _ = w.set_position(PhysicalPosition::new(pos.x, y));
-            }
-        }
-    }
-}
-
-#[tauri::command]
-fn home(app: AppHandle) {
-    show_home(&app);
+fn fit(app: AppHandle, width: f64, height: f64) -> bool {
+    app.state::<Mutex<Shown>>().lock().unwrap().size = (width, height);
+    place(&app)
 }
 
 #[tauri::command]
@@ -280,9 +275,9 @@ fn main() {
                 })
                 .build(),
         )
-        .manage(Compact(AtomicBool::new(false)))
+        .manage(Mutex::new(Shown { size: (160.0, 112.0), spot: None }))
         .invoke_handler(tauri::generate_handler![
-            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, home, home_layout, hide, key_page
+            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, fit, hide, key_page
         ])
         .setup(|app| {
             let h = app.handle().clone();
@@ -295,6 +290,10 @@ fn main() {
                 let y = if cfg!(target_os = "macos") { (y as f64 * s) as i32 } else { y };
                 let _ = w.set_position(PhysicalPosition::new(p.x, y));
             });
+            #[cfg(windows)]
+            if let Some(h) = window(app.handle()).and_then(|w| w.hwnd().ok()) {
+                win::bare(h.0 as isize);
+            }
             // A Mac or Linux task may move to another desktop, and the pill should come along.
             #[cfg(not(windows))]
             if let Some(w) = window(app.handle()) {

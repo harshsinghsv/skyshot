@@ -41,7 +41,7 @@ impl Default for Config {
             voice_replies: false,
             stt_provider: String::new(),
             stt_model: String::new(),
-            theme: "system".into(),
+            theme: "light".into(),
         }
     }
 }

@@ -1,10 +1,10 @@
 //! Windows, displays and process facts, from Win32.
 
 use windows::core::{BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    CreateRectRgn, GetMonitorInfoW, GetWindowRgnBox, MonitorFromWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
@@ -18,6 +18,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::win::{Rect, Win};
@@ -197,9 +198,41 @@ pub fn popups_of(win: &Win) -> Vec<isize> {
     out
 }
 
+/// Stops Windows drawing its old title bar, which it brings back for any window with a region.
+/// Call it on the window's own thread.
+pub fn bare(hwnd: isize) {
+    unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+        const DRAW_CAPTION: u32 = 0xAE;
+        const DRAW_FRAME: u32 = 0xAF;
+        match msg {
+            WM_NCPAINT | DRAW_CAPTION | DRAW_FRAME => LRESULT(0),
+            // -1 means "don't repaint the frame".
+            WM_NCACTIVATE => DefSubclassProc(w, msg, wp, LPARAM(-1)),
+            _ => DefSubclassProc(w, msg, wp, lp),
+        }
+    }
+    unsafe {
+        let _ = SetWindowSubclass(h(hwnd), Some(proc), 1, 0);
+    }
+}
+
+/// Cuts our window down to `r`, so clicks beside what it shows reach the app underneath.
+pub fn clip(hwnd: isize, r: Rect) {
+    unsafe {
+        SetWindowRgn(h(hwnd), Some(CreateRectRgn(r.x, r.y, r.x + r.w, r.y + r.h)), true);
+    }
+}
+
+/// The part of a window that `clip` left.
+fn seen_of(hwnd: HWND) -> Rect {
+    let (r, mut c) = (rect_of(hwnd), RECT::default());
+    let cut = unsafe { GetWindowRgnBox(hwnd, &mut c) }.0 > 1;
+    if cut { Rect { x: r.x + c.left, y: r.y + c.top, w: c.right - c.left, h: c.bottom - c.top } } else { r }
+}
+
 pub fn own_rects() -> Vec<Rect> {
     let me = std::process::id();
-    enumerate().into_iter().filter(|&w| pid_of(w) == me && shown(w)).map(rect_of).filter(|r| r.w > 1 && r.h > 1).collect()
+    enumerate().into_iter().filter(|&w| pid_of(w) == me && shown(w)).map(seen_of).filter(|r| r.w > 1 && r.h > 1).collect()
 }
 
 pub fn is_own_at(x: i32, y: i32) -> bool {
@@ -216,7 +249,7 @@ pub fn dodge(x: i32, y: i32) -> bool {
     let mut moved = false;
     for w in enumerate().into_iter().filter(|&w| pid_of(w) == me && shown(w)) {
         let r = rect_of(w);
-        if !r.contains(x, y) {
+        if !seen_of(w).contains(x, y) {
             continue;
         }
         let d = display_of(w.0 as isize);
