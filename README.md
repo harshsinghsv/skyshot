@@ -21,30 +21,31 @@ Tell SkyShot what you want by typing or talking. It reads the screen, clicks and
 - **Does, rather than narrates.** No running commentary. You get one short line at the end.
 - **Asks before anything risky.** Paying, sending, deleting and terminal commands need your OK.
 
-## Get started
+## Download
 
-You need [Rust](https://rustup.rs), [Node.js 20+](https://nodejs.org), and an API key or a local model.
-
-| System | Also needed |
+| System | Get this file from the [latest release](https://github.com/harshsinghsv/skyshot/releases/latest) |
 | --- | --- |
-| Windows 10 or 11 | Nothing |
-| macOS 11 or later | Xcode's command line tools: `xcode-select --install` |
-| Linux with X11 | On Ubuntu or Debian: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev` |
+| **Windows** 10 or 11 | `SkyShot_x.y.z_x64-setup.exe`. No admin rights needed |
+| **macOS** 11 or later, Apple silicon or Intel | `SkyShot_x.y.z_universal.dmg`. Open it and drag SkyShot into Applications |
+| **Linux** with X11 | `.AppImage` to run without installing, `.deb` for Ubuntu and Debian, or `.rpm` for Fedora |
 
-```sh
-git clone https://github.com/harshsinghsv/skyshot
-cd skyshot/apps/desktop
-npm install
-npm run tauri dev
-```
+SkyShot isn't code-signed yet, so your system may warn you the first time you open it:
 
-Choose **Connect**, paste a key, and pick a model. Then try "Open Calculator".
+- **Windows:** choose **More info**, then **Run anyway**.
+- **macOS:** close the message, open **System Settings > Privacy & Security**, and choose **Open Anyway** next to SkyShot.
+- **Linux:** make the AppImage executable first, with `chmod +x SkyShot_*.AppImage`.
+
+Only download SkyShot from this repository. Every file is built from this code by [GitHub Actions](.github/workflows/release.yml), and `SHA256SUMS.txt` lists its checksum.
+
+When SkyShot opens:
+
+1. Choose **Connect**, paste a key from your AI provider, and pick a model.
+2. Try "Open Calculator".
+3. Try something bigger, such as "open Notepad and write a shopping list", and interrupt it halfway.
 
 **On a Mac**, SkyShot asks for two permissions the first time you give it a task: Accessibility, to use the mouse and keyboard, and Screen Recording, to see the screen. Turn both on, then reopen SkyShot.
 
 **On Linux**, choose an X11 (Xorg) session when you sign in. Wayland doesn't let apps control each other, so SkyShot can't work there yet.
-
-To build an installer, run `npm run tauri build`. You get a `.exe` on Windows, a `.dmg` on a Mac, and `.deb`, `.rpm` and `.AppImage` files on Linux.
 
 ## Using it
 
@@ -136,6 +137,25 @@ This is version 1.0 and it's new. The engine is covered by unit tests and an end
 Windows is the most tested system. macOS and Linux support is newer. On Linux, how well SkyShot reads an app depends on the app: GTK and Qt apps are usually fine, while Chrome and Electron apps may need to be started with `--force-renderer-accessibility`.
 
 On Windows, SkyShot can't control apps running as administrator unless it is too.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) and [Node.js 20+](https://nodejs.org).
+
+| System | Also needed |
+| --- | --- |
+| Windows 10 or 11 | Nothing |
+| macOS 11 or later | Xcode's command line tools: `xcode-select --install` |
+| Linux with X11 | On Ubuntu or Debian: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev` |
+
+```sh
+git clone https://github.com/harshsinghsv/skyshot
+cd skyshot/apps/desktop
+npm install
+npm run tauri dev
+```
+
+To build an installer, run `npm run tauri build`. You get a `.exe` on Windows, a `.dmg` on a Mac, and `.deb`, `.rpm` and `.AppImage` files on Linux.
 
 ## Development
 
