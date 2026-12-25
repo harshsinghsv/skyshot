@@ -241,17 +241,16 @@ summary::-webkit-details-marker{display:none}
 .first div{text-align:left;background:#07132ee8;border-radius:18px;padding:18px 22px;margin:4px 0 12px;font-size:15px;color:#dce6fb;display:grid;gap:8px}
 .first b{color:#fff;font-weight:570}
 .install .next{font-size:15px;letter-spacing:-.01em;text-shadow:0 1px 6px #051438,0 0 15px #051438}
-/* The hill carries on into the footer. */
-footer{background:linear-gradient(#05293a,#041c2b 45%,#03131f);color:#e6eef8;padding:clamp(48px,5vw,76px) 0 30px}
+footer{background:#fff;color:var(--ink);padding:clamp(48px,5vw,76px) 0 30px}
 footer .wrap{display:grid;grid-template-columns:1.9fr repeat(3,1fr);gap:40px clamp(24px,4vw,64px)}
-footer .logo{display:inline-flex;align-items:center;color:#fff;text-decoration:none;font-size:27px;margin:0;gap:8px}
+footer .logo{display:inline-flex;align-items:center;color:var(--ink);text-decoration:none;font-size:27px;margin:0;gap:8px}
 footer .logo svg{width:37px;height:37px}
-.sign p{margin-top:12px;font-size:16px;color:#a9bccb}
+.sign p{margin-top:12px;font-size:16px;color:#595c62}
 footer nav{display:grid;align-content:start}
-footer h3{font-size:14px;letter-spacing:-.01em;font-weight:500;color:#8fa6b7;margin-bottom:8px}
+footer h3{font-size:14px;letter-spacing:-.01em;font-weight:500;color:#6b6f76;margin-bottom:8px}
 footer nav a{font-size:15px;font-weight:480;line-height:34px;text-decoration:none;width:fit-content;min-height:0}
 footer a:hover{text-decoration:underline;text-underline-offset:4px}
-.legal{grid-column:1/-1;display:flex;justify-content:space-between;border-top:1px solid #ffffff1c;padding-top:22px;font-size:14px;color:#8fa6b7}
+.legal{grid-column:1/-1;display:flex;justify-content:space-between;border-top:1px solid #e4e6ea;padding-top:22px;font-size:14px;color:#6b6f76}
 
 @media(max-width:920px){
   .systems{grid-template-columns:1fr}
