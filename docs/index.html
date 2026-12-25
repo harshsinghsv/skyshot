@@ -35,7 +35,7 @@
     <a class="opt" href="#speed">Speed</a>
     <a class="opt" href="#models">Models</a>
     <a class="opt" href="#safety">Safety</a>
-    <a class="git" href="https://github.com/harshsinghsv/skyshot" aria-label="SkyShot on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.55 11.55 0 0 0-3.65 22.51c.58.11.79-.25.79-.56v-2.16c-3.21.7-3.89-1.36-3.89-1.36-.53-1.33-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.41-1.26.74-1.55-2.56-.29-5.26-1.28-5.26-5.71 0-1.26.45-2.29 1.19-3.1-.12-.3-.51-1.47.12-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.44-2.7 5.41-5.28 5.7.42.36.79 1.07.79 2.16v3.15c0 .31.21.68.8.56A11.55 11.55 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+    <a class="git" href="https://github.com/harshsinghsv/skyshot" aria-label="SkyShot on GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.55 11.55 0 0 0-3.65 22.51c.58.11.79-.25.79-.56v-2.16c-3.21.7-3.89-1.36-3.89-1.36-.53-1.33-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.41-1.26.74-1.55-2.56-.29-5.26-1.28-5.26-5.71 0-1.26.45-2.29 1.19-3.1-.12-.3-.51-1.47.12-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.44-2.7 5.41-5.28 5.7.42.36.79 1.07.79 2.16v3.15c0 .31.21.68.8.56A11.55 11.55 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
     <a class="nav-cta" href="#start">Download</a>
   </nav>
   <div class="intro">
@@ -87,12 +87,18 @@
         </div>
       </div>
       <div class="win" id="win">
-        <div class="bar" aria-hidden="true">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
-          <svg class="ic" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/></svg>
-          <span>plainmugs.example</span>
-          <svg class="sys" viewBox="0 0 74 12"><path d="M1 6.5h10M32.5 1.5h9v9h-9zM63 1.5l9 9m0-9-9 9"/></svg>
+        <div class="tabstrip" aria-hidden="true">
+          <div class="tab"><svg class="fav" viewBox="0 0 16 16"><path fill="#d8120f" d="M2 3h9v1.5h1.5A2.5 2.5 0 0 1 15 7v1a2.5 2.5 0 0 1-2.5 2.5H11A3 3 0 0 1 8 13H5a3 3 0 0 1-3-3zm9 3v3h1.5a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/></svg><span>Everyday mug | Plain Mugs</span><svg class="ic" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></div>
+          <div class="tab idle"><svg class="fav" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#5f6b7a"/><path d="M5 6h6M5 8.5h6M5 11h3" stroke="#fff" stroke-width="1.2"/></svg><span>Birthday list</span></div>
+          <svg class="ic plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>
+          <div class="sys"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg><svg viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10"/></svg></div>
         </div>
+        <div class="toolbar" aria-hidden="true">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M20 12H5m6.5-6.5L5 12l6.5 6.5"/></svg><svg class="ic dim" viewBox="0 0 24 24"><path d="M4 12h15m-6.5-6.5L19 12l-6.5 6.5"/></svg><svg class="ic" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95L19 9m0-5v5h-5"/></svg>
+          <div class="address"><i><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h9m5 0h2M4 16h2m5 0h9M13 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></i><span>plainmugs.example<em>/everyday-mug</em></span><svg class="ic" viewBox="0 0 24 24"><path d="m12 4 2.45 5.1 5.55.75-4.05 3.85 1 5.55L12 16.55 7.05 19.25l1-5.55L4 9.85l5.55-.75z"/></svg></div>
+          <svg class="ic ext" viewBox="0 0 24 24"><path d="M9 5.5a2 2 0 1 1 4 0V7h4v4h1.5a2 2 0 1 1 0 4H17v4H5v-4.5h1a2 2 0 1 0 0-4H5V7h4z"/></svg><b>H</b><svg class="ic dots" viewBox="0 0 24 24"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01"/></svg>
+        </div>
+        <div class="store" aria-hidden="true"><b>plain mugs</b><span>Mugs</span><span>Bowls</span><span>Plates</span><svg class="ic" viewBox="0 0 24 24"><path d="M5 8h14l1 12H4zM9 8V7a3 3 0 0 1 6 0v1"/></svg></div>
         <div class="shop">
           <div class="photo" id="photo" aria-hidden="true"></div>
           <div class="buy">
@@ -173,15 +179,15 @@
 </div>
 
 <section class="start" id="start">
-  <div class="install wrap">
+  <div class="install">
     <h2>Get SkyShot.</h2>
-    <a class="download" id="download" data-file="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span>Download for Windows</span></a>
-    <p class="about" id="about">Version <span data-version>1.0.0</span>, free and open source</p>
-    <ul class="files">
-      <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 0h7.5v7.5H0zM8.5 0H16v7.5H8.5zM0 8.5h7.5V16H0zM8.5 8.5H16V16H8.5z"/></svg><b>Windows</b><span>10 or 11</span><div><a data-file="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe">Installer</a></div></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 1c.1 2.6-2 5.1-4.6 5.1-.2-2.5 2.1-5 4.6-5.1Zm4.1 7.4c-1.5-2-3.7-2.4-5.6-1.9l-2.9.9c-1.5.1-2.4-1.1-4.3-1.1-4.8 0-6.8 5.9-4.3 11.4 1 2.4 2.8 5.2 4.7 5.1 1.5-.1 2.1-1 3.9-1s2.4 1 4 1c2 0 3.9-3.1 4.9-5.9-3.8-1.7-4.5-6.2-.4-8.5Z"/></svg><b>macOS</b><span>11 or later, any Mac</span><div><a data-file="dmg" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_universal.dmg">Disk image</a></div></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1C8 1 7 4 7 8c-1 3-4 6-4 10l-2 3 7 1 2-1h4l2 1 7-1-2-3c0-4-3-7-4-10 0-4-1-7-5-7Zm-1 6a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm4 0a1 1.4 0 1 1-2 0 1 1.4 0 1 1 2 0Zm-6 3 3-1.7L15 10l-3 1.5zm0 1 3 1.6 3-1.6c3 4 3 8-3 8s-6-4-3-8Z"/></svg><b>Linux</b><span>X11 session</span><div><a data-file="AppImage" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.AppImage">AppImage</a><a data-file="deb" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.deb">.deb</a><a data-file="rpm" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot-1.0.0-1.x86_64.rpm">.rpm</a></div></li>
-    </ul>
+    <p class="about">v<span data-version>1.0.0</span> · <span id="released">Released December 25, 2026</span> · <a href="https://github.com/harshsinghsv/skyshot/releases/latest" target="_blank" rel="noopener">What’s new</a></p>
+    <p class="about" id="phone" hidden>SkyShot runs on computers. Open this page on yours to install it.</p>
+    <div class="systems">
+      <div><i style="--os:url(os/windows.svg)"></i><h3>Windows</h3><p>Windows 10 and 11</p><a class="get" data-file="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download .exe<small>2.4 MB</small></a><p class="hint">Installs for your user only, so it doesn’t need admin rights.</p></div>
+      <div><i style="--os:url(os/apple.svg)"></i><h3>macOS</h3><p>Apple silicon and Intel</p><a class="get" data-file="dmg" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_universal.dmg"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download .dmg<small>6.6 MB</small></a><p class="hint">For macOS 11 or later. Open it and drag SkyShot into Applications.</p></div>
+      <div><i style="--os:url(os/linux.svg)"></i><h3>Linux</h3><p>64-bit, with an X11 session</p><a class="get" data-file="AppImage" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.AppImage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download .AppImage<small>82 MB</small></a><a class="alt" data-file="deb" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.deb">Debian package<span>.deb · <small>5.7 MB</small></span></a><a class="alt" data-file="rpm" href="https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot-1.0.0-1.x86_64.rpm">RPM package<span>.rpm · <small>5.7 MB</small></span></a></div>
+    </div>
     <details class="first">
       <summary>Seeing a security warning?</summary>
       <div>
@@ -197,15 +203,17 @@
 </main>
 <footer>
   <div class="wrap">
-    <a class="logo" href="#home" aria-label="SkyShot, back to top"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#logo-mark"/></svg>SkyShot</a>
-    <span>MIT license</span>
-    <a href="https://github.com/harshsinghsv/skyshot">GitHub</a>
-    <a href="https://github.com/harshsinghsv/skyshot/releases">All versions</a>
-    <a href="https://github.com/harshsinghsv/skyshot#readme">Docs</a>
-    <a href="https://github.com/harshsinghsv/skyshot/issues">Report a problem</a>
-    <a class="up" href="#home" aria-label="Back to top">↑</a>
+    <div class="sign">
+      <a class="logo" href="#home" aria-label="SkyShot, back to top"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#logo-mark"/></svg>SkyShot</a>
+      <p>Say it. It’s done.</p>
+    </div>
+    <nav aria-label="On this page"><h3>Explore</h3><a href="#demo">Demo</a><a href="#speed">Speed</a><a href="#models">Models</a><a href="#safety">Safety</a></nav>
+    <nav aria-label="Downloads"><h3>Download</h3><a href="#start">Windows</a><a href="#start">macOS</a><a href="#start">Linux</a><a href="https://github.com/harshsinghsv/skyshot/releases" target="_blank" rel="noopener">All versions</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/harshsinghsv/skyshot" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/harshsinghsv/skyshot#readme" target="_blank" rel="noopener">Read the docs</a><a href="https://github.com/harshsinghsv/skyshot/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a href="https://github.com/harshsinghsv/skyshot/issues" target="_blank" rel="noopener">Report a problem</a></nav>
+    <p class="legal"><span>© 2026 SkyShot</span><a href="https://github.com/harshsinghsv/skyshot/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a></p>
   </div>
 </footer>
+<div id="scroll" aria-hidden="true"></div>
 <script>
 {
 const $ = (id) => document.getElementById(id);
@@ -378,30 +386,59 @@ $("keep").onclick = () => previewMail("Draft kept. Nothing sent.");
 $("approve").onclick = () => previewMail("Approved in this demo.");
 $("reset-mail").onclick = () => previewMail();
 
+/* ---- a slim scrollbar that floats over the page and fades when you stop ---- */
+if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+  const root = document.documentElement, thumb = $("scroll");
+  root.classList.add("slim");
+  let fade = 0, grab = null;
+  const size = () => Math.max(48, innerHeight * innerHeight / root.scrollHeight);
+  const place = () => {
+    const h = size(), room = root.scrollHeight - innerHeight;
+    thumb.hidden = room < 1;
+    thumb.style.height = h + "px";
+    thumb.style.transform = `translateY(${4 + (innerHeight - h - 8) * scrollY / room}px)`;
+  };
+  const show = () => {
+    place(); thumb.classList.add("on");
+    clearTimeout(fade);
+    if (!grab) fade = setTimeout(() => thumb.classList.remove("on"), 900);
+  };
+  addEventListener("scroll", show, { passive: true });
+  addEventListener("resize", place);
+  new ResizeObserver(place).observe(document.body);
+  addEventListener("pointermove", (e) => { if (!grab && innerWidth - e.clientX < 24) show(); }, { passive: true });
+  thumb.onpointerdown = (e) => { grab = [e.clientY, scrollY]; thumb.setPointerCapture(e.pointerId); thumb.classList.add("held"); show(); e.preventDefault(); };
+  thumb.onpointermove = (e) => { if (grab) scrollTo({ top: grab[1] + (e.clientY - grab[0]) * (root.scrollHeight - innerHeight) / (innerHeight - size() - 8), behavior: "instant" }); };
+  thumb.onlostpointercapture = () => { grab = null; thumb.classList.remove("held"); show(); };
+}
+
 /* ---- downloads ---- */
 const ua = navigator.userAgent;
 const phone = /Android|iPhone|iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
 const [kind, system] = /Mac/.test(ua) ? ["dmg", "Mac"] : /Linux|X11/.test(ua) ? ["AppImage", "Linux"] : ["exe", "Windows"];
-if (phone) {
-  $("download").hidden = true;
-  $("about").textContent = "SkyShot runs on computers. Open this page on yours to install it.";
-} else {
-  for (const b of [$("download"), $("get")]) {
-    b.dataset.file = kind;
-    b.href = document.querySelector(`.files [data-file="${kind}"]`).href;
-    b.querySelector("span").textContent = "Download for " + system;
-  }
+$("phone").hidden = !phone;
+if (!phone) {
+  const mine = document.querySelector(`.get[data-file="${kind}"]`);
+  mine.classList.add("mine");
+  $("get").dataset.file = kind;
+  $("get").href = mine.href;
+  $("get").querySelector("span").textContent = "Download for " + system;
 }
 // The links above already work. This only moves them on when a newer version is out.
 (async () => {
   try {
     const r = await fetch("https://api.github.com/repos/harshsinghsv/skyshot/releases/latest");
     if (!r.ok) return;
-    const { tag_name, assets } = await r.json();
+    const { tag_name, published_at, assets } = await r.json();
     const file = (k) => assets.find((a) => a.name.endsWith(k === "exe" ? "x64-setup.exe" : "." + k));
     const links = [...document.querySelectorAll("[data-file]")];
     if (!links.every((a) => file(a.dataset.file))) return;
-    for (const a of links) a.href = file(a.dataset.file).browser_download_url;
+    for (const a of links) {
+      const f = file(a.dataset.file), size = f.size / 1048576, label = a.querySelector("small");
+      a.href = f.browser_download_url;
+      if (label) label.textContent = (size < 10 ? size.toFixed(1) : Math.round(size)) + " MB";
+    }
+    $("released").textContent = "Released " + new Date(published_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
     for (const v of document.querySelectorAll("[data-version]")) v.textContent = tag_name.replace(/^v/, "");
   } catch {}
 })();

@@ -1,43 +1,84 @@
 <div align="center">
 
-<img src="docs/hero.jpg" width="880" alt="Illustration of SkyShot ordering a mug from a web shop, and asking for approval before it clicks Place order">
+<a href="https://skyshot.harshhh.me/"><img src="docs/readme/hero.webp" width="100%" alt="SkyShot. Say it. It’s done. Tell SkyShot what you need, by voice or text. It clicks and types for you across your desktop."></a>
 
-# SkyShot
+<br>
 
-**Say it. It's done.**
+**[Download for Windows](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe)** &nbsp;·&nbsp; **[macOS](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_universal.dmg)** &nbsp;·&nbsp; **[Linux](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.AppImage)** &nbsp;·&nbsp; **[Website](https://skyshot.harshhh.me/)**
 
-A fast desktop agent for Windows, macOS and Linux.<br>It works your mouse and keyboard for you, with any AI model you like.
-
-[![CI](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml/badge.svg)](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
-[Website](https://skyshot.harshhh.me/) · [Download](#download) · [Using it](#using-it) · [Speed](#how-fast-is-it) · [How it works](#how-it-works) · [Safety](#safety-and-privacy)
+Free and open source. Bring your own model.
 
 </div>
 
-Type or say what you want. SkyShot reads the screen, then clicks and types until it's done. Change your mind halfway, or take the mouse back, and it gives way.
+<br>
 
-- **It acts while the model is still writing.** Each action runs the moment it arrives, not when the reply ends.
-- **It works with any model.** Use a cloud provider, or run one on your own computer.
-- **It knows when you're interrupting.** Say "wait" and it waits. Say "no, the blue one" and it drops the old plan.
-- **It does the job without the commentary.** You get one short line at the end.
-- **It asks before anything risky.** Paying, sending, deleting and terminal commands need your OK.
+<h2 align="center">Change your mind.</h2>
 
-## Download
+<p align="center">Ask for the red mug, then say “No, the blue one.”<br>SkyShot drops the old plan and carries on. Grab the mouse and it waits for you.</p>
 
-| System | Get this file from the [latest release](https://github.com/harshsinghsv/skyshot/releases/latest) |
-| --- | --- |
-| **Windows** 10 or 11 | `SkyShot_x.y.z_x64-setup.exe`. No admin rights needed |
-| **macOS** 11 or later, Apple silicon or Intel | `SkyShot_x.y.z_universal.dmg`. Open it and drag SkyShot into Applications |
-| **Linux** with X11 | `.AppImage` to run without installing, `.deb` for Ubuntu and Debian, or `.rpm` for Fedora |
+<img src="docs/readme/demo.webp" width="100%" alt="SkyShot has picked a red mug in a web shop, and is asking for approval before it clicks Place order">
 
-SkyShot isn't code-signed yet, so your system may warn you the first time you open it:
+<br><br>
+
+<img src="docs/readme/speed.webp" width="53%" align="right" alt="A bullet train crossing a valley, with a note: first action in test, 512 ms">
+
+### Already on the move.
+
+SkyShot clicks as soon as the first instruction arrives, while the model is still writing the next one.
+
+For simple requests like “Open Notepad” or “Undo that,” it can skip the model altogether.
+
+[See the numbers](#speed)
+
+<br clear="both"><br>
+
+<img src="docs/readme/models.webp" width="53%" align="left" alt="Hot-air balloons over a lake, with a choice of cloud, local or custom models">
+
+### Pick your model.
+
+Choose a cloud provider or run a model on your computer. Switch from the prompt bar whenever you like.
+
+Prefer to keep screenshots off? SkyShot can work from a list of buttons and fields.
+
+[See what works](#models)
+
+<br clear="both"><br>
+
+<img src="docs/readme/safety.webp" width="53%" align="right" alt="A lighthouse at sunset, with a prompt: Send this email? Don’t, or Allow">
+
+### You get the final say.
+
+Before sending an email, making a payment, deleting a file or running a terminal command, SkyShot checks for your approval.
+
+Keep an eye on important tasks. An unfamiliar button label can slip past the check.
+
+[Read about safety](#safety-and-privacy)
+
+<br clear="both"><br>
+
+## Get SkyShot
+
+| | Download | Also available |
+| --- | --- | --- |
+| **Windows** 10 and 11 | [**.exe**](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_x64-setup.exe) | |
+| **macOS** 11 or later, Apple silicon and Intel | [**.dmg**](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_universal.dmg) | |
+| **Linux** 64-bit, with an X11 session | [**.AppImage**](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.AppImage) | [.deb](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot_1.0.0_amd64.deb), [.rpm](https://github.com/harshsinghsv/skyshot/releases/download/v1.0.0/SkyShot-1.0.0-1.x86_64.rpm) |
+
+These are version 1.0.0. Newer versions appear on the [releases page](https://github.com/harshsinghsv/skyshot/releases/latest).
+
+<details>
+<summary><b>Seeing a security warning?</b></summary>
+<br>
+
+SkyShot isn't code-signed yet, so your system may not recognize it the first time.
 
 - **Windows:** choose **More info**, then **Run anyway**.
 - **macOS:** close the message, open **System Settings > Privacy & Security**, and choose **Open Anyway** next to SkyShot.
 - **Linux:** make the AppImage executable first, with `chmod +x SkyShot_*.AppImage`.
 
 Only download SkyShot from this repository. Every file is built from this code by [GitHub Actions](.github/workflows/release.yml), and `SHA256SUMS.txt` lists its checksum.
+
+</details>
 
 When SkyShot opens:
 
@@ -68,7 +109,9 @@ Type in the bar, or click the round button to talk. While SkyShot works, it shri
 
 Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use a model at all.
 
-### Which model?
+**Voice.** Click the microphone and talk. Detecting speech happens on your computer. Turning it into text uses a Groq, OpenAI, Gemini or Mistral key, or your own local server.
+
+## Models
 
 | Where it runs | Choices |
 | --- | --- |
@@ -80,11 +123,7 @@ Pick a fast model that can see images. Most of the time a task takes is the mode
 
 **Thinking** starts at Instant and steps up by itself when something isn't working.
 
-### Voice
-
-Click the microphone and talk. Detecting speech happens on your computer. Turning it into text uses a Groq, OpenAI, Gemini or Mistral key, or your own local server.
-
-## How fast is it?
+## Speed
 
 This is what SkyShot adds to each step, not counting the model. Measured on Windows with a release build at 1920×1080, with a browser window of 99 controls in front:
 
@@ -102,6 +141,16 @@ These are from one PC. Get your own numbers with:
 ```sh
 cargo run --release -p skyshot-engine --example bench
 ```
+
+## Safety and privacy
+
+<img src="docs/approval.jpg" width="440" alt="SkyShot asking for approval before clicking Send, with Don't and Allow buttons">
+
+- **Approvals are code, not a prompt**, so text on a web page can't talk SkyShot out of asking. They match button names in English and about a dozen other languages, card and one-time-code fields, and known terminals, which means an unusual or unlabelled button can slip through. Watch it when the stakes are high.
+- **Password fields** are never typed into.
+- **Your screen goes to the provider you choose**, and nowhere else. Use Ollama or LM Studio to keep it on your computer.
+- **Keys** are kept in your system's own key store: Credential Manager on Windows, the Keychain on a Mac, the keyring on Linux.
+- **No telemetry**, and no account.
 
 ## How it works
 
@@ -132,16 +181,6 @@ The interface is React; everything else is one Rust process, with no background 
 | [`apps/desktop/src`](apps/desktop/src) | The interface |
 | [`apps/desktop/src-tauri`](apps/desktop/src-tauri/src/main.rs) | Window, tray and hotkey |
 
-## Safety and privacy
-
-<img src="docs/approval.jpg" width="440" alt="SkyShot asking for approval before clicking Send, with Don't and Allow buttons">
-
-- **Approvals are code, not a prompt**, so text on a web page can't talk SkyShot out of asking. They match button names in English and about a dozen other languages, card and one-time-code fields, and known terminals, which means an unusual or unlabelled button can slip through. Watch it when the stakes are high.
-- **Password fields** are never typed into.
-- **Your screen goes to the provider you choose**, and nowhere else. Use Ollama or LM Studio to keep it on your computer.
-- **Keys** are kept in your system's own key store: Credential Manager on Windows, the Keychain on a Mac, the keyring on Linux.
-- **No telemetry**, and no account.
-
 ## Status
 
 This is version 1.0 and it's new. The engine is covered by unit tests and an end-to-end test that uses the real mouse and keyboard with a scripted model. Not yet tested: live runs against each provider, voice with a real microphone, and multi-monitor setups. If something breaks, please [open an issue](https://github.com/harshsinghsv/skyshot/issues) with the provider and model you used.
@@ -169,7 +208,9 @@ npm run tauri dev
 
 To build an installer, run `npm run tauri build`. You get a `.exe` on Windows, a `.dmg` on a Mac, and `.deb`, `.rpm` and `.AppImage` files on Linux.
 
-## Development
+<details>
+<summary><b>Tests, the landing page and adding a provider</b></summary>
+<br>
 
 ```sh
 cargo test -p skyshot-engine
@@ -190,6 +231,8 @@ cargo run --release -p skyshot-engine --example typing
 The [landing page](docs/index.html) is plain HTML and CSS with no build step. To see it, run `python -m http.server --directory docs` and open `http://localhost:8000`.
 
 To add a provider, add an entry to `PRESETS` in [`provider.rs`](crates/engine/src/provider.rs).
+
+</details>
 
 ## License
 
