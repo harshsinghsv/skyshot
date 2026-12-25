@@ -1,13 +1,25 @@
-# Push a tag like v1.0.0 to build installers for Windows, macOS and Linux and attach them
-# to a draft release. Look the draft over on GitHub, then publish it.
+# Push a tag like v1.0.0 to build installers for every system and attach them to a draft
+# GitHub release, with notes from CHANGELOG.md. The installers are then downloaded onto
+# clean machines, installed and opened. Look the draft over on GitHub, then publish it.
+# To rebuild a tag, delete its draft, run this workflow by hand and give the tag.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v1.0.0
+        required: true
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   # One release for all builds, so parallel jobs don't race to create it.
@@ -16,11 +28,31 @@ jobs:
     outputs:
       id: ${{ steps.release.outputs.id }}
     steps:
-      - id: release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Check the version and collect the notes
         run: |
-          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$GITHUB_REF_NAME" -f name="SkyShot $GITHUB_REF_NAME" -F draft=true --jq .id)
+          version="${TAG#v}"
+          test "$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)" = "$version"
+          awk -v head="## [$version]" '
+            index($0, head) == 1 { on = 1; next }
+            on && index($0, "## [") == 1 { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Which file do I need?
+          - **Windows 10 or 11:** `SkyShot_*_x64-setup.exe`. No admin rights needed.
+          - **Mac, Apple silicon or Intel:** `SkyShot_*_universal.dmg`. Open it and drag SkyShot into Applications.
+          - **Linux with X11:** `.AppImage` runs without installing. `.deb` is for Ubuntu and Debian, `.rpm` for Fedora.
+
+          The installers aren't signed yet, so your system may warn you the first time. [How to open SkyShot](https://github.com/harshsinghsv/skyshot#download)
+          NOTES
+      - id: release
+        run: |
+          id=$(gh api -X POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f name="SkyShot $TAG" -F draft=true -F body=@notes.md --jq .id)
           test -n "$id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
@@ -35,8 +67,11 @@ jobs:
             args: --target universal-apple-darwin
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -60,3 +95,77 @@ jobs:
           projectPath: apps/desktop
           releaseId: ${{ needs.draft.outputs.id }}
           args: ${{ matrix.args }}
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          gh release download "$TAG" --dir files
+          rm -f files/SHA256SUMS.txt
+          for kind in x64-setup.exe universal.dmg AppImage deb rpm; do ls files/*"$kind"; done
+          (cd files && LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt)
+          gh release upload "$TAG" SHA256SUMS.txt --clobber
+
+  # What people will really get: the uploaded files, on machines that never built SkyShot.
+  try:
+    needs: checksums
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Download and check
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in Windows) p='*-setup.exe';; macOS) p='*.dmg';; *) p='*64.[Ad]*';; esac
+          gh release download "$TAG" --pattern "$p" --pattern SHA256SUMS.txt
+          if [ "$RUNNER_OS" = macOS ]; then sum="shasum -a 256"; else sum=sha256sum; fi
+          $sum --ignore-missing -c SHA256SUMS.txt
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item *-setup.exe) -ArgumentList /S -Wait
+          $exe = "$env:LOCALAPPDATA\SkyShot\skyshot.exe"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$pwd\app.png")
+          if ($app.HasExited) { throw "SkyShot closed with code $($app.ExitCode)" }
+          Stop-Process $app; Start-Sleep 2
+          Start-Process "$env:LOCALAPPDATA\SkyShot\uninstall.exe" -ArgumentList /S -Wait; Start-Sleep 5
+          if (Test-Path $exe) { throw "Uninstalling left SkyShot behind" }
+      - name: Mac
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg *.dmg
+          cp -R /tmp/dmg/SkyShot.app /Applications/
+          codesign --verify --deep --strict /Applications/SkyShot.app
+          lipo -archs /Applications/SkyShot.app/Contents/MacOS/skyshot
+          open /Applications/SkyShot.app; sleep 15
+          screencapture -x app.png
+          pgrep -x skyshot
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xfwm4 dbus-x11 imagemagick libfuse2t64 ./*.deb
+          chmod +x *.AppImage
+          for app in skyshot ./*.AppImage; do
+            APP=$app xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+              xfwm4 & sleep 3
+              $APP & p=$!; sleep 15
+              import -window root "app-$(basename $APP).png"
+              kill -0 $p; r=$?; kill $p; exit $r'
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opened-${{ matrix.os }}
+          path: "*.png"
