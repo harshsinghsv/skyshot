@@ -17,13 +17,15 @@
 <link rel="apple-touch-icon" href="icon.png?2">
 <link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="meadow.jpg" as="image">
-<link rel="stylesheet" href="site.css?3">
+<link rel="stylesheet" href="site.css?5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 5.5Q3 2 6.5 3.5L21 10Q23 11 20 12L14 14L11 21Q10 23 9 20Z"/></symbol>
-  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></symbol>
+  <symbol id="cursor" viewBox="0 0 29 28"><path fill="#111315" d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/><path fill="#fff" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/><path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 2.5v19M16.5 7v10M21 10v4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z" fill="currentColor"/></symbol>
@@ -64,58 +66,69 @@
 </header>
 <main>
 <section class="demo band wrap" id="demo">
-  <h2>Change <svg class="little-mug" viewBox="0 0 20 18" aria-hidden="true" shape-rendering="crispEdges"><path fill="#15191e" d="M1 2h14v2h4v1h1v7h-1v1h-5v2h-2v1H4v-1H2v-2H1zm14 4v5h3V6z" fill-rule="evenodd"/><path fill="#3585fe" d="M3 4h10v9h-2v1H5v-1H3z"/><path fill="#174cb9" d="M11 4h2v9h-2v1H5v-2h6z"/><path fill="#a5eaff" d="M4 5h2v5H4z"/></svg> your mind.</h2>
-  <p class="lede">Watch SkyShot pick out a red mug. <br>Tap “No, the blue one” to change the order in this demo.</p>
+  <h2>Change your mind.</h2>
+  <p class="lede">Watch SkyShot open the browser and find a flight. <br>Then tap “No, Saturday morning” and see it adjust.</p>
       <div class="says" id="interrupt" role="group" aria-label="Interrupt the demo">
         <button id="replay"><svg class="ic" aria-hidden="true"><use href="#i-again"/></svg>Replay</button>
-        <button id="blue">“No, the blue one”</button>
+        <button id="change">“No, Saturday morning”</button>
         <button id="wait">“Wait”</button>
         <button id="stop">“Stop”</button>
       </div>
   <div class="desk">
       <div class="live">
-        <div class="launcher" id="launcher"><b>SkyShot</b><span id="prompt">Order the red mug with a note</span><i class="round"><svg class="ic"><use href="#i-wave"/></svg></i></div>
-        <div class="float" id="float" hidden>
-          <div class="orb" id="orb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></div>
-          <div class="pill">
-            <strong id="status">Working</strong>
-            <button id="hold" aria-label="Pause"><svg class="ic"><use href="#i-pause"/></svg></button>
-            <button id="halt" class="halt" aria-label="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
+        <div class="app" id="app" data-mood="rest">
+          <div class="mark" aria-hidden="true"><svg viewBox="0 0 29 28" shape-rendering="crispEdges"><g class="sparks" fill="#111315"><path d="M2 12h2v-1h3v2H5v1H2z"/><path d="M1 5h3v1h2v2H3V7H1z"/><path d="M7 0h2v2h1v2H8V3H7z"/><path d="M15 1h2v2h-1v2h-2V3h1z"/></g><path fill="#111315" d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/><path fill="#fff" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/><path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/></svg></div>
+          <div class="face card" id="card">
+            <p id="prompt">Find me a flight to Lisbon on Friday</p>
+            <div class="tools" aria-hidden="true"><span>Your model<svg class="ic"><use href="#i-down"/></svg></span><svg class="ic"><use href="#i-gear"/></svg><svg class="ic"><use href="#i-wave"/></svg><i><svg class="ic"><use href="#i-send"/></svg></i></div>
           </div>
-          <p class="reply" id="reply" aria-live="polite" hidden></p>
-          <div class="ask" id="ask" role="group" aria-label="Approval needed" hidden>
-            <p>Click “Place order”?</p><button id="no">Don’t</button><button id="yes" class="yes">Allow</button>
+          <div class="face talk" id="bar" hidden>
+            <div class="row">
+              <div class="swap"><strong id="status">Working</strong><button id="hold" aria-label="Pause"><svg class="ic"><use href="#i-pause"/></svg></button></div>
+              <button id="halt" class="solid" aria-label="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
+            </div>
+            <p id="reply" aria-live="polite" hidden></p>
+          </div>
+          <div class="face asks" id="ask" role="group" aria-label="Approval needed" hidden>
+            <p id="asks">Click “Pay £48”?</p><div><button id="no">Don’t</button><button id="yes" class="solid">Allow</button></div>
           </div>
         </div>
+        <p id="steps" class="unseen" aria-live="polite"></p>
       </div>
       <div class="win" id="win">
         <div class="tabstrip" aria-hidden="true">
-          <div class="tab"><svg class="fav" viewBox="0 0 16 16"><path fill="#d8120f" d="M2 3h9v1.5h1.5A2.5 2.5 0 0 1 15 7v1a2.5 2.5 0 0 1-2.5 2.5H11A3 3 0 0 1 8 13H5a3 3 0 0 1-3-3zm9 3v3h1.5a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/></svg><span>Everyday mug | Plain Mugs</span><svg class="ic" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></div>
-          <div class="tab idle"><svg class="fav" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#5f6b7a"/><path d="M5 6h6M5 8.5h6M5 11h3" stroke="#fff" stroke-width="1.2"/></svg><span>Birthday list</span></div>
+          <div class="tab"><svg class="fav" viewBox="0 0 24 24"><path fill="#2f7cf6" d="M21.500 3.200c-1-1-2.700-.8-3.800.3l-3.400 3.400L4.800 4.600 3.300 6.100l7.700 4.100-3.700 3.700-3-.4L3 14.800l3.800 2.200L9 21l1.300-1.300-.4-3 3.700-3.700 4.100 7.700 1.500-1.500-2.300-9.500 3.400-3.400c1.100-1.100 1.300-2.200 1.200-3.100z"/></svg><span id="title">Northfare: flights</span><svg class="ic" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></div>
+          <div class="tab idle"><svg class="fav" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#5f6b7a"/><path d="M5 6h6M5 8.5h6M5 11h3" stroke="#fff" stroke-width="1.2"/></svg><span>Trip notes</span></div>
           <svg class="ic plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>
           <div class="sys"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg><svg viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10"/></svg></div>
         </div>
         <div class="toolbar" aria-hidden="true">
           <svg class="ic" viewBox="0 0 24 24"><path d="M20 12H5m6.5-6.5L5 12l6.5 6.5"/></svg><svg class="ic dim" viewBox="0 0 24 24"><path d="M4 12h15m-6.5-6.5L19 12l-6.5 6.5"/></svg><svg class="ic" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95L19 9m0-5v5h-5"/></svg>
-          <div class="address"><i><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h9m5 0h2M4 16h2m5 0h9M13 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></i><span>plainmugs.example<em>/everyday-mug</em></span><svg class="ic" viewBox="0 0 24 24"><path d="m12 4 2.45 5.1 5.55.75-4.05 3.85 1 5.55L12 16.55 7.05 19.25l1-5.55L4 9.85l5.55-.75z"/></svg></div>
+          <div class="address"><i><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h9m5 0h2M4 16h2m5 0h9M13 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></i><span>northfare.example<em id="path"></em></span><svg class="ic" viewBox="0 0 24 24"><path d="m12 4 2.45 5.1 5.55.75-4.05 3.85 1 5.55L12 16.55 7.05 19.25l1-5.55L4 9.85l5.55-.75z"/></svg></div>
           <svg class="ic ext" viewBox="0 0 24 24"><path d="M9 5.5a2 2 0 1 1 4 0V7h4v4h1.5a2 2 0 1 1 0 4H17v4H5v-4.5h1a2 2 0 1 0 0-4H5V7h4z"/></svg><b>H</b><svg class="ic dots" viewBox="0 0 24 24"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01"/></svg>
         </div>
-        <div class="store" aria-hidden="true"><b>plain mugs</b><span>Mugs</span><span>Bowls</span><span>Plates</span><svg class="ic" viewBox="0 0 24 24"><path d="M5 8h14l1 12H4zM9 8V7a3 3 0 0 1 6 0v1"/></svg></div>
-        <div class="shop">
-          <div class="photo" id="photo" aria-hidden="true"></div>
-          <div class="buy">
-            <h3>Everyday mug</h3>
-            <p class="price">$18</p>
-            <p class="colour">Color <b id="item"></b></p>
-            <div class="mugs" id="mugs" role="group" aria-label="Color"></div>
-            <div class="note" id="note" aria-label="Gift note"></div>
-            <button class="order" id="order">Place order</button>
+        <div class="store" aria-hidden="true"><b><svg viewBox="0 0 24 24"><path fill="#2f7cf6" d="M21.500 3.200c-1-1-2.700-.8-3.800.3l-3.400 3.400L4.800 4.600 3.300 6.100l7.700 4.100-3.700 3.700-3-.4L3 14.800l3.800 2.200L9 21l1.300-1.300-.4-3 3.700-3.700 4.100 7.700 1.500-1.500-2.300-9.500 3.400-3.400c1.100-1.100 1.300-2.200 1.200-3.100z"/></svg>northfare</b><span>Flights</span><span>Trips</span><span>Help</span></div>
+        <div class="trip">
+          <div class="find" id="find">
+            <h3>Where to?</h3>
+            <div class="fields">
+              <div><small>From</small><b>London</b></div><div id="to"><small>To</small><b></b></div><div id="when"><small>When</small><b></b></div>
+              <button class="pay" id="search">Search</button>
+            </div>
+            <div class="ideas" aria-hidden="true"><i>Lagos</i><i>Como</i><i>Porto</i></div>
+          </div>
+          <div class="found" id="found" hidden>
+            <h3>London to Lisbon</h3>
+            <div class="days" id="days" role="group" aria-label="Day"></div>
+            <div class="chips"><button id="cheap" aria-pressed="false">Cheapest</button><button id="early" aria-pressed="false">Morning</button></div>
+            <div class="flights" id="flights"></div>
+            <button class="pay" id="pay" disabled>Choose a flight</button>
           </div>
         </div>
-        <svg class="hand" id="hand" aria-hidden="true"><use href="#arrow" fill="#2f7cf6" stroke="#fff" stroke-width="1.6"/></svg>
+        <svg class="hand" id="hand" viewBox="0 0 29 28" shape-rendering="crispEdges" aria-hidden="true"><g class="sparks" fill="#111315"><path d="M2 12h2v-1h3v2H5v1H2z"/><path d="M1 5h3v1h2v2H3V7H1z"/><path d="M7 0h2v2h1v2H8V3H7z"/><path d="M15 1h2v2h-1v2h-2V3h1z"/></g><use href="#cursor"/></svg>
       </div>
   </div>
-  <p class="caption"><span class="mouse">Move your mouse over the shop to take over. SkyShot resumes when you stop.</span><span class="touch">Tap a color to pick it yourself. No real order will be placed.</span></p>
+  <p class="caption"><span class="mouse">Move your mouse over the page to take over. SkyShot resumes when you stop.</span><span class="touch">Tap a flight to pick it yourself. Nothing is really booked.</span></p>
 </section>
 <div class="features wrap">
   <section class="feature" id="speed">
@@ -140,7 +153,7 @@
   <section class="feature" id="models">
     <div class="story">
       <h2>Pick your model.</h2>
-      <p>Choose a cloud provider or run a model on your computer. Switch from the prompt bar whenever you like.</p>
+      <p>Choose a cloud provider or run a model on your computer. Switch right where you type, whenever you like.</p>
       <p>Prefer to keep screenshots off? SkyShot can work from a list of buttons and fields with a text-only model.</p>
       <details>
         <summary>Which providers work?</summary>
@@ -170,11 +183,9 @@
       </details>
     </div>
     <div class="painting lighthouse">
-      <div class="permission glass" role="group" aria-label="Simulated email approval">
-        <span id="mail-label" aria-live="polite">Send this email?</span>
-        <button id="keep">Don’t</button>
-        <button id="approve">Allow</button>
-        <button id="reset-mail" hidden aria-label="Replay email approval"><svg class="ic"><use href="#i-again"/></svg></button>
+      <div class="app fixed" id="mail" data-mood="wait" role="group" aria-label="Simulated email approval">
+        <div class="mark" aria-hidden="true"><svg viewBox="0 0 29 28" shape-rendering="crispEdges"><g class="sparks" fill="#111315"><path d="M2 12h2v-1h3v2H5v1H2z"/><path d="M1 5h3v1h2v2H3V7H1z"/><path d="M7 0h2v2h1v2H8V3H7z"/><path d="M15 1h2v2h-1v2h-2V3h1z"/></g><path fill="#111315" d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/><path fill="#fff" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/><path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/></svg></div>
+        <div class="asks"><p id="mail-label" aria-live="polite">Send this email?</p><div><button id="keep">Don’t</button><button id="approve" class="solid">Allow</button><button id="reset-mail" hidden>Ask again</button></div></div>
       </div>
     </div>
   </section>
@@ -201,7 +212,7 @@
         <p><b>Linux:</b> let the AppImage run as a program first, in its file properties.</p>
       </div>
     </details>
-    <p class="next">Then open <b>Connect</b>, pick a model and try “Open Calculator”.</p>
+    <p class="next">Then choose <b>Connect a model</b> and try “Open YouTube”.</p>
   </div>
 </section>
 <footer>
@@ -221,37 +232,68 @@
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* ---- the shop ---- */
-const MUGS = { cream: "Cream", red: "Red", blue: "Blue", yellow: "Yellow" };
-$("photo").innerHTML = Object.keys(MUGS).map((k) => `<i data-k="${k}"></i>`).join("");
-$("mugs").innerHTML = Object.entries(MUGS).map(([k, name]) => `<button class="mug" data-k="${k}" aria-label="${name}" aria-pressed="false"></button>`).join("");
-const cards = [...document.querySelectorAll(".mug")];
-const NOTE = "Happy birthday, Sam!";
-let inCart = "";
-const pick = (k) => {
-  inCart = k;
-  for (const c of cards) c.setAttribute("aria-pressed", c.dataset.k === k);
-  for (const i of $("photo").children) i.classList.toggle("on", i.dataset.k === k);
-  $("item").textContent = MUGS[k];
+/* ---- the flight page ---- */
+const DAYS = { thu: "Thu 11", fri: "Fri 12", sat: "Sat 13", sun: "Sun 14" };
+const FLIGHTS = {
+  thu: [["09:55", "12:40", 74], ["14:20", "17:05", 63], ["19:30", "22:15", 58]],
+  fri: [["07:20", "10:05", 92], ["18:45", "21:30", 54], ["21:05", "23:50", 48]],
+  sat: [["06:25", "09:10", 83], ["08:10", "10:55", 64], ["10:40", "13:25", 79], ["17:50", "20:35", 49]],
+  sun: [["11:15", "14:00", 96], ["16:05", "18:50", 88], ["20:40", "23:25", 83]],
 };
-pick("cream");
-const placed = (yes) => {
-  $("order").textContent = yes ? "Order placed" : "Place order";
-  $("order").classList.toggle("sent", yes);
+let day = "fri", chosen = null, shown = "";
+const page = { cheap: false, early: false };
+const best = () => $("flights").querySelector("button");
+function draw() {
+  const list = FLIGHTS[day].filter((f) => !page.early || f[0] < "12").sort((a, b) => page.cheap ? a[2] - b[2] : a[0].localeCompare(b[0]));
+  if (chosen && !list.includes(chosen)) chosen = null;
+  const key = list.join("|");
+  if (key !== shown) { shown = key; $("flights").replaceChildren(...list.map((f) => {
+    const b = document.createElement("button");
+    b.innerHTML = `<b>${f[0]} – ${f[1]}</b><span>Direct</span><strong>£${f[2]}</strong>`;
+    b.onclick = () => choose(f);
+    return b;
+  })); }
+  list.forEach((f, i) => $("flights").children[i].setAttribute("aria-pressed", f === chosen));
+  for (const b of $("days").children) b.setAttribute("aria-pressed", b.dataset.d === day);
+  for (const k of ["cheap", "early"]) $(k).setAttribute("aria-pressed", page[k]);
+  $("pay").textContent = chosen ? "Pay £" + chosen[2] : "Choose a flight";
+  $("pay").disabled = !chosen; $("pay").classList.remove("sent");
+}
+const choose = (f) => { chosen = f; draw(); };
+const setDay = (d) => { day = d; draw(); };
+const open = (results) => {
+  $("find").hidden = results; $("found").hidden = !results;
+  $("title").textContent = results ? "London to Lisbon" : "Northfare: flights"; $("path").textContent = results ? "/london-lisbon" : "";
 };
+const paid = () => { $("pay").textContent = "Booked"; $("pay").disabled = true; $("pay").classList.add("sent"); };
+for (const [k, name] of Object.entries(DAYS)) {
+  const b = document.createElement("button"); b.dataset.d = k;
+  b.innerHTML = `${name}<span>£${Math.min(...FLIGHTS[k].map((f) => f[2]))}</span>`;
+  $("days").append(b);
+}
+draw();
 
 /* ---- the agent ---- */
-let run = 0, want = "red", live = false, asking = false, paused = false, yielded = false, back = 0, last = "";
-const say = (t) => { last = t; $("reply").textContent = t; $("reply").hidden = !t || asking; };
-const status = (t) => { $("status").textContent = t; };
+let run = 0, want = "fri", live = false, asking = false, paused = false, yielded = false, back = 0;
+const app = $("app"), faces = [$("card"), $("bar"), $("ask")];
+// The bar takes the shape of whatever it shows, like the real one.
+const fit = () => { const f = faces.find((x) => !x.hidden); app.style.width = f.offsetWidth + "px"; app.style.height = f.offsetHeight + "px"; };
+const face = (name) => { for (const f of faces) f.hidden = f.id !== name; fit(); };
+const say = (t) => { $("reply").textContent = t; $("reply").hidden = !t; fit(); };
+const status = (t, mood) => { $("status").textContent = t; app.dataset.mood = mood; };
+// Every action sets off the click sparks, on the bar and on the cursor in the page.
+const step = (t) => {
+  $("steps").textContent = t;
+  if (!calm) for (const g of [app, $("hand")]) g.querySelector(".sparks").animate([{ transform: "scale(.55)", opacity: 1 }, { opacity: 1, offset: .66 }, { transform: "none", opacity: 0 }], { duration: 450, easing: "steps(3)" });
+};
+addEventListener("resize", fit);
+document.fonts.ready.then(fit);
 const icon = (id, name, label) => { $(id).querySelector("use").setAttribute("href", "#i-" + name); $(id).setAttribute("aria-label", label); };
-const still = (on) => {
-  $("orb").classList.toggle("still", on);
+const sync = () => {
   $("wait").textContent = paused ? "“Continue”" : "“Wait”";
   $("wait").disabled = !live || asking;
   $("stop").disabled = !live;
 };
-const showAsk = (on) => { asking = on; $("ask").hidden = !on; if (on) $("reply").hidden = true; };
 
 // Time only passes while nobody is holding SkyShot back, and a newer run ends an older one.
 const nap = (ms, id) => new Promise((ok, no) => {
@@ -275,91 +317,103 @@ const aim = () => {
 addEventListener("resize", aim);
 const point = async (el, id) => { target = el; aim(); await nap(560, id); };
 const end = (state, text) => {
-  run++; live = paused = yielded = false;
+  run++; live = asking = paused = yielded = false;
   $("hand").classList.remove("off");
-  showAsk(false); status(state); say(text); still(true);
-  icon("hold", "again", "Run it again");
-  $("halt").hidden = true;
+  status(state, state === "Done" ? "good" : "rest"); say(text); face("bar"); sync();
+  $("hold").hidden = true;
+  icon("halt", "again", "Run it again");
 };
-async function work(id, keepNote) {
-  live = true; paused = yielded = false;
-  $("launcher").hidden = true; $("float").hidden = false; $("halt").hidden = false;
-  icon("hold", "pause", "Pause"); showAsk(false); still(false); status("Working");
+const press = async (el, id, text, act) => { await point(el, id); act(); step(text); await nap(420, id); };
+async function work(id, heard) {
+  live = true; asking = paused = yielded = false;
+  say(""); face("bar"); sync(); $("hold").hidden = false;
+  icon("hold", "pause", "Pause"); icon("halt", "stop", "Stop");
   try {
-    await nap(500, id);
-    await point(cards.find((c) => c.dataset.k === want), id);
-    pick(want); say("Clicked " + MUGS[want]);
-    await nap(420, id);
-    if (!keepNote || $("note").textContent !== NOTE) {
-      await point($("note"), id);
-      for (let i = 1; i <= NOTE.length; i++) { $("note").textContent = NOTE.slice(0, i); await nap(24, id); }
-      say("Typed the gift note");
-      await nap(420, id);
+    if (heard) { status("Listening", "listen"); await nap(800, id); }
+    status("Thinking", "think"); await nap(500, id);
+    status("Working", "act");
+    // Only do what is still missing. After a correction, the search already done is kept.
+    if ($("found").hidden) {
+      const to = $("to").lastChild, city = "Lisbon";
+      if (to.textContent !== city) {
+        await point($("to"), id);
+        for (let i = 1; i <= city.length; i++) { to.textContent = city.slice(0, i); await nap(45, id); }
+        step("Typed Lisbon");
+      }
+      await press($("when"), id, "Picked " + DAYS[want], () => { $("when").lastChild.textContent = DAYS[want]; });
+      await press($("search"), id, "Searched flights", () => { day = want; draw(); open(true); });
     }
-    await point($("order"), id);
-    status("Approval"); showAsk(true); still(true);
-    icon("hold", "again", "Run it again");
+    if (day !== want) await press($("days").querySelector(`[data-d=${want}]`), id, "Switched to " + DAYS[want], () => setDay(want));
+    if (!page.cheap) await press($("cheap"), id, "Sorted by price", () => { page.cheap = true; draw(); });
+    if (want === "sat" && !page.early) await press($("early"), id, "Mornings only", () => { page.early = true; draw(); });
+    await point(best(), id);
+    best().onclick(); step("Chose the " + chosen[0] + " flight");
+    await nap(420, id);
+    await point($("pay"), id);
+    $("asks").textContent = `Click “Pay £${chosen[2]}”?`;
+    asking = true; status("Approval", "wait"); face("ask"); sync();
   } catch (e) { if (e !== "superseded") throw e; }
 }
 async function begin() {
   $("replay").lastChild.textContent = "Replay";
   const id = ++run;
-  want = "red"; live = paused = yielded = false;
+  want = day = "fri"; chosen = null; page.cheap = page.early = false; live = asking = paused = yielded = false;
   $("hand").classList.remove("off");
   $("wait").disabled = true; $("wait").textContent = "“Wait”"; $("stop").disabled = false;
   target = null;
   $("hand").style.removeProperty("transform");
-  pick("cream"); placed(false); $("note").textContent = ""; showAsk(false); say("");
-  $("float").hidden = true; $("launcher").hidden = false;
-  const text = "Order the red mug with a note";
+  $("to").lastChild.textContent = $("when").lastChild.textContent = ""; open(false); draw(); say("");
+  status("", "rest"); face("card");
+  const text = "Find me a flight to Lisbon on Friday";
   try {
-    if (!calm) for (let i = 0; i <= text.length; i++) { $("prompt").textContent = text.slice(0, i) || "What can I do for you?"; await nap(i ? 26 : 700, id); }
+    if (!calm) for (let i = 0; i <= text.length; i++) { $("prompt").textContent = text.slice(0, i); await nap(i ? 26 : 700, id); }
     $("prompt").textContent = text;
     await nap(450, id);
-    work(id, false);
+    work(id);
   } catch (e) { if (e !== "superseded") throw e; }
 }
 const hold = (on) => {
   if (!live || asking) return;
-  if (yielded) { clearTimeout(back); yielded = false; $("hand").classList.remove("off"); say(last); }
-  paused = on; still(on);
-  status(on ? "Paused" : "Working");
+  paused = on; yielded = false;
+  $("hand").classList.remove("off"); say(""); sync();
+  status(on ? "Paused" : "Working", on ? "rest" : "act");
   icon("hold", on ? "play" : "pause", on ? "Resume" : "Pause");
 };
-const quit = () => { if (live || asking) end("Stopped", "Stopped. Nothing was ordered."); };
+const quit = () => { if (live || asking) end("Stopped", "Nothing was booked."); };
 
 $("replay").onclick = begin;
-$("hold").onclick = () => (!live || asking ? begin() : hold(!paused));
-$("halt").onclick = $("stop").onclick = () => { if (!live) { run++; $("launcher").hidden = true; $("float").hidden = false; end("Stopped", "Stopped. Nothing was ordered."); } else quit(); };
+$("hold").onclick = () => hold(!paused);
+$("halt").onclick = () => (live ? quit() : begin());
+$("stop").onclick = quit;
 $("wait").onclick = () => hold(!paused);
-$("blue").onclick = () => {
-  const typed = $("note").textContent === NOTE;
-  want = "blue"; placed(false);
+$("change").onclick = () => {
+  want = "sat";
   const id = ++run;
-  showAsk(false); say("You: No, the blue one");
   $("hand").classList.remove("off");
-  work(id, typed);
+  work(id, true);
 };
-$("yes").onclick = () => { placed(true); end("Done", "Ordered the " + inCart + " mug."); };
-$("no").onclick = () => end("Stopped", "OK. Nothing was ordered.");
+$("yes").onclick = () => { const f = chosen; paid(); end("Done", `Booked in this demo: ${DAYS[day]}, ${f[0]}.`); };
+$("no").onclick = () => end("Stopped", "Nothing was booked.");
 
 // Taking the mouse, exactly as in the app: it lets go, and carries on a second after you stop.
 $("win").addEventListener("pointermove", (e) => {
   if (e.pointerType !== "mouse" || !(e.movementX || e.movementY) || !live || asking || paused) return;
   if (!yielded) {
-    yielded = true; still(true); status("Waiting"); $("hand").classList.add("off");
-    $("reply").hidden = false; $("reply").textContent = "You have the mouse. I’ll carry on when you stop";
+    yielded = true; status("Your turn", "wait"); $("hand").classList.add("off");
+    say("You have the mouse. I’ll wait.");
   }
   clearTimeout(back);
   const id = run;
   back = setTimeout(() => {
     if (id !== run || !yielded) return;
-    yielded = false; still(false); status("Working"); $("hand").classList.remove("off"); say(last);
+    yielded = false; status("Working", "act"); $("hand").classList.remove("off"); say("");
   }, 1000);
 });
-for (const c of cards) c.onclick = () => { want = c.dataset.k; pick(want); placed(false); };
-$("order").onclick = () => { { placed(true); $("launcher").hidden = true; $("float").hidden = false; end("Done", "You ordered it yourself."); } };
-// Start when the shop is actually on screen, so nobody scrolls down to a finished demo.
+for (const b of $("days").children) b.onclick = () => { want = b.dataset.d; setDay(want); };
+for (const k of ["cheap", "early"]) $(k).onclick = () => { page[k] = !page[k]; draw(); };
+$("search").onclick = () => { $("to").lastChild.textContent = "Lisbon"; open(true); draw(); };
+$("pay").onclick = () => { paid(); end("Done", "You booked it yourself."); };
+// Start when the page is actually on screen, so nobody scrolls down to a finished demo.
 $("wait").disabled = $("stop").disabled = true;
 if (calm) $("replay").lastChild.textContent = "Run demo";
 const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { seen.disconnect(); if (!run && !calm) begin(); } }, { threshold: .5 });
@@ -379,6 +433,7 @@ for (const button of choices) {
   };
 }
 function previewMail(message) {
+  $("mail").dataset.mood = message ? "good" : "wait";
   $("mail-label").textContent = message || "Send this email?";
   $("keep").hidden = $("approve").hidden = !!message;
   $("reset-mail").hidden = !message;

@@ -14,9 +14,9 @@ Free and open source. Bring your own model.
 
 <h2 align="center">Change your mind.</h2>
 
-<p align="center">Ask for the red mug, then say “No, the blue one.”<br>SkyShot drops the old plan and carries on. Grab the mouse and it waits for you.</p>
+<p align="center">Ask for a flight on Friday, then say “No, Saturday morning.”<br>SkyShot drops the old plan and carries on. Grab the mouse and it waits for you.</p>
 
-<img src="docs/readme/demo.webp" width="100%" alt="SkyShot has picked a red mug in a web shop, and is asking for approval before it clicks Place order">
+<img src="docs/readme/demo.webp" width="100%" alt="SkyShot has found a Saturday morning flight to Lisbon, and is asking for approval before it clicks Pay">
 
 <br><br>
 
@@ -36,7 +36,7 @@ For simple requests like “Open Notepad” or “Undo that,” it can skip the 
 
 ### Pick your model.
 
-Choose a cloud provider or run a model on your computer. Switch from the prompt bar whenever you like.
+Choose a cloud provider or run a model on your computer. Switch right where you type, whenever you like.
 
 Prefer to keep screenshots off? SkyShot can work from a list of buttons and fields.
 
@@ -82,9 +82,9 @@ Only download SkyShot from this repository. Every file is built from this code b
 
 When SkyShot opens:
 
-1. Choose **Connect**, paste a key from your AI provider, and pick a model.
-2. Try "Open Calculator".
-3. Try something bigger, such as "open Notepad and write a shopping list", and interrupt it halfway.
+1. Choose **Connect a model**, paste a key from your AI provider, and pick a model.
+2. Try "Open YouTube".
+3. Try something bigger, such as "find me a flight to Lisbon on Friday", and change your mind halfway.
 
 **On a Mac**, SkyShot asks for two permissions the first time you give it a task: Accessibility, to use the mouse and keyboard, and Screen Recording, to see the screen. Turn both on, then reopen SkyShot.
 
@@ -92,17 +92,19 @@ When SkyShot opens:
 
 ## Using it
 
-<img src="docs/home.jpg" width="560" alt="SkyShot's floating prompt bar, asking What can I do for you?">
+<img src="docs/readme/home.webp" width="560" alt="SkyShot's card, with Find me a flight to Lisbon on Friday typed in, and buttons for the model, settings, voice and send">
 
-Type in the bar, or click the round button to talk. While SkyShot works, it shrinks to a small pill:
+Type what you need, or click the sound wave to talk. While SkyShot works, it shrinks to a small bar at the top of the screen:
 
-<img src="docs/bar.jpg" width="440" alt="The status pill while SkyShot works, with buttons to talk, type, pause and stop">
+<img src="docs/readme/bar.webp" width="560" alt="The small bar while SkyShot works, with the pixel cursor logo, the word Working and a stop button">
+
+Point at the bar to type a change, talk or pause. Drag it anywhere you like. The logo turns orange when SkyShot needs you.
 
 | You want to | Do this |
 | --- | --- |
 | Open or hide SkyShot | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> |
 | Stop right now | <kbd>Esc</kbd> twice, or say "stop" |
-| Change its mind | Say or type the correction: "no, the blue one" |
+| Change its mind | Say or type the correction: "no, Saturday morning" |
 | Pause | Say "wait", then "continue" |
 | Take over for a moment | Use your mouse. It resumes about a second after you let go |
 | Answer an approval | Click, or say "yes" or "no" |
@@ -144,7 +146,7 @@ cargo run --release -p skyshot-engine --example bench
 
 ## Safety and privacy
 
-<img src="docs/approval.jpg" width="440" alt="SkyShot asking for approval before clicking Send, with Don't and Allow buttons">
+<img src="docs/readme/approval.webp" width="560" alt="SkyShot asking for approval before it clicks Pay, with Don't and Allow buttons">
 
 - **Approvals are code, not a prompt**, so text on a web page can't talk SkyShot out of asking. They match button names in English and about a dozen other languages, card and one-time-code fields, and known terminals, which means an unusual or unlabelled button can slip through. Watch it when the stakes are high.
 - **Password fields** are never typed into.
