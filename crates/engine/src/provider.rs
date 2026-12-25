@@ -437,7 +437,7 @@ pub async fn list_models(m: &Model) -> Result<Vec<String>> {
             .collect(),
         _ => v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(String::from).collect(),
     };
-    const NOT_CHAT: &[&str] = &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "image", "imagen", "veo", "sora", "audio", "realtime", "guard", "rerank", "aqa"];
+    const NOT_CHAT: &[&str] = &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "image", "imagen", "veo", "sora", "audio", "realtime", "guard", "rerank", "aqa", "orpheus"];
     out.retain(|n| !NOT_CHAT.iter().any(|x| n.to_lowercase().contains(x)));
     if m.wire != Wire::Anthropic {
         out.sort();
