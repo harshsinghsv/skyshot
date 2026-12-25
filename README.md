@@ -11,7 +11,7 @@ A fast desktop agent for Windows, macOS and Linux.<br>It works your mouse and ke
 [![CI](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml/badge.svg)](https://github.com/harshsinghsv/skyshot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Website](https://harshsinghsv.github.io/skyshot/) · [Download](#download) · [Using it](#using-it) · [Speed](#how-fast-is-it) · [How it works](#how-it-works) · [Safety](#safety-and-privacy)
+[Website](https://skyshot.harshhh.me/) · [Download](#download) · [Using it](#using-it) · [Speed](#how-fast-is-it) · [How it works](#how-it-works) · [Safety](#safety-and-privacy)
 
 </div>
 
