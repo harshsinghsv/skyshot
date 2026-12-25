@@ -24,7 +24,7 @@ nav a,.acts a{display:inline-flex;align-items:center;justify-content:center;text
 nav a{font-size:14px;min-height:38px}
 nav .opt:hover{text-decoration:underline;text-underline-offset:5px}
 .logo{font-size:21px;font-weight:675;letter-spacing:-.055em;margin-right:16px;gap:6px}
-.logo svg{width:30px;height:30px}
+.logo svg{width:35px;height:34px}
 .git{margin-left:auto;background:#ffffff50;padding:0 15px;border-radius:11px;border:1px solid #ffffff61;backdrop-filter:blur(14px)}
 .git svg{width:17px;height:17px}
 .nav-cta{margin-left:calc(10px - clamp(16px,2.3vw,38px));border-radius:11px;background:var(--ink);color:white;padding:0 17px}
