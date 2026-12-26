@@ -111,13 +111,13 @@ Point at the bar to type a change, talk or pause. Drag it anywhere you like. The
 
 Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use a model at all.
 
-**Voice.** Click the microphone and talk. Detecting speech happens on your computer. Turning it into text uses a Groq, OpenAI, Gemini or Mistral key, or your own local server.
+**Voice.** Click the microphone and talk. Detecting speech happens on your computer. Turning it into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same.
 
 ## Models
 
 | Where it runs | Choices |
 | --- | --- |
-| In the cloud, with your key | Anthropic, OpenAI, Google Gemini, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek |
+| In the cloud, with your key | Anthropic, OpenAI, Google Gemini, NVIDIA, Groq, OpenRouter, Cerebras, xAI, Mistral, DeepSeek |
 | On your computer | Ollama, LM Studio |
 | Anywhere else | Any server that speaks the OpenAI format |
 
@@ -135,6 +135,8 @@ This is what SkyShot adds to each step, not counting the model. Measured on Wind
 | Read the window's controls | 44.5 ms | 49.2 ms |
 | Check whether the screen changed | 14.4 ms | 23.0 ms |
 | Understand a simple command | 0.001 ms | 0.001 ms |
+
+Asking the model takes far longer than any of these, so SkyShot asks as rarely as it can. In a test errand that opens a form, fills it in and saves, with a scripted model that takes a second to start each reply, planning it in one reply took 2.4 seconds. Looking again at each new screen took 4.4.
 
 In the end-to-end test, the first action landed 512 ms in, while the scripted model was still writing. Interrupting it mid-typing took 3 to 26 ms, and a full stop took 14 to 55 ms.
 
@@ -170,8 +172,9 @@ flowchart LR
 
 The interface is React; everything else is one Rust process, with no background server and no open port.
 
-- **Seeing.** The system's accessibility service gives a numbered list of controls, so the model says "click 12" instead of guessing coordinates. A screenshot goes along with it.
+- **Seeing.** The system's accessibility service gives a numbered list of controls, so the model says "click 12" instead of guessing coordinates. A screenshot goes along only when that list isn't enough: the app reports little, something didn't work, or the model asks to look.
 - **Acting.** The model streams plain JSON lines, parsed as they arrive. No tool-calling support is needed, which is why nearly any model works.
+- **Planning ahead.** The model can name a button that isn't on screen yet, and SkyShot waits for it. So a task that crosses several screens can take one reply instead of one per screen.
 - **Finishing.** SkyShot doesn't take the model's word for it. If an action failed, or the screen never changed, "done" is refused and the model has to look again.
 - **Typing.** Characters are read back from the field where the app allows it, so garbled text is caught before Enter is pressed. If another window comes to the front, typing stops.
 - **Staying visible.** SkyShot shows up normally in your screenshots and recordings. It only blanks itself out of the copy the model sees.

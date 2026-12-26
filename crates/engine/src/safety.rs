@@ -184,7 +184,7 @@ mod tests {
 
     fn click(name: &str, said: &str) -> Verdict {
         let el = El { name: name.into(), ..Default::default() };
-        check(&Action::Click { e: Some(1), x: None, y: None, b: None }, Some(&el), None, said)
+        check(&Action::Click { name: None, e: Some(1), x: None, y: None, b: None }, Some(&el), None, said)
     }
 
     #[test]
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn passwords_and_terminals() {
-        let ty = Action::Type { t: "rm -rf /".into(), e: None, clear: false, enter: true };
+        let ty = Action::Type { t: "rm -rf /".into(), name: None, e: None, clear: false, enter: true };
         let pw = El { password: true, ..Default::default() };
         assert!(matches!(check(&ty, Some(&pw), None, ""), Verdict::Never(_)));
         let term = Win { process: "windowsterminal".into(), ..Default::default() };
@@ -238,7 +238,7 @@ mod tests {
         let enter = Action::Key { k: "Enter".into() };
         assert!(matches!(check(&enter, Some(&el("Button", "Delete")), None, ""), Verdict::Ask(_)));
         assert_eq!(check(&enter, Some(&el("Edit", "Search or enter web address")), None, ""), Verdict::Go);
-        let ty = |t: &str| Action::Type { t: t.into(), e: None, clear: false, enter: false };
+        let ty = |t: &str| Action::Type { t: t.into(), name: None, e: None, clear: false, enter: false };
         assert!(matches!(check(&ty("4242"), Some(&el("Edit", "Card number")), None, "buy it"), Verdict::Ask(_)));
         assert_eq!(check(&ty("110001"), Some(&el("Edit", "Pin code")), None, ""), Verdict::Go);
         let term = Win { process: "windowsterminal".into(), ..Default::default() };

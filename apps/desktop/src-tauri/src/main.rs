@@ -42,7 +42,8 @@ struct Snapshot {
     key_store: &'static str,
     running: bool,
     voice: bool,
-    voice_ready: bool,
+    /// The service that turns speech into text. Empty when none is set up.
+    voice_by: String,
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -139,7 +140,7 @@ fn snapshot(engine: State<Engine>) -> Snapshot {
         key_store: sys::KEY_STORE,
         running: engine.running(),
         voice: engine.voice_on(),
-        voice_ready: c.speech().is_ok(),
+        voice_by: c.speech().ok().and_then(|l| l.into_iter().next()).map(|m| m.provider).unwrap_or_default(),
         config: c,
     }
 }
@@ -169,6 +170,10 @@ async fn connect(engine: State<'_, Engine>, provider: String, key: String) -> Re
     }
     let list = provider::list_models(&m).await.map_err(|e| e.to_string())?;
     if !key.trim().is_empty() {
+        if provider == "nvidia" {
+            m.name = c.models.get("nvidia").cloned().or(list.first().cloned()).unwrap_or_default();
+            provider::check_key(&m).await.map_err(|e| e.to_string())?;
+        }
         config::set_key(&provider, &key).map_err(|e| e.to_string())?;
     }
     Ok(list)

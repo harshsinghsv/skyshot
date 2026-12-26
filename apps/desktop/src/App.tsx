@@ -39,6 +39,9 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState(false);
   const [toast, setToast] = useState("");
+  /** What voice last understood: null for nothing new, "" when no words came through. */
+  const [heard, setHeard] = useState<string | null>(null);
+  const [toVoice, setToVoice] = useState(false);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const mark = useRef<HTMLDivElement>(null);
   const speak = useRef(false);
@@ -62,8 +65,9 @@ export default function App() {
     setSeen(true);
     api.steering(true, false);
   };
-  const show = (tab: Tab) => {
+  const show = (tab: Tab, voice = false) => {
     setPicker(false);
+    setToVoice(voice);
     setPanel(tab);
     api.steering(true, false);
   };
@@ -110,11 +114,17 @@ export default function App() {
             break;
           case "voice":
             setVoice(e.phase);
-            if (e.phase === "hearing") speechSynthesis.cancel();
+            if (e.phase === "hearing") {
+              speechSynthesis.cancel();
+              setHeard(null);
+            }
             else mark.current?.style.setProperty("--level", "0");
             break;
           case "level":
             mark.current?.style.setProperty("--level", String(Math.min(1, Math.max(0, e.v))));
+            break;
+          case "heard":
+            setHeard(e.text);
             break;
           case "error":
             setToast(e.message);
@@ -153,6 +163,12 @@ export default function App() {
     const t = setTimeout(() => setToast(""), 9000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (heard === null) return;
+    const t = setTimeout(() => setHeard(null), 5000);
+    return () => clearTimeout(t);
+  }, [heard]);
 
   const task = tasks[tasks.length - 1];
   const running = task?.status === "running";
@@ -196,8 +212,14 @@ export default function App() {
     return voice === "listening" ? "listen" : "rest";
   }, [voice, running, state, ended, task]);
 
+  const waiting = voice === "listening" && !running;
   const reply = mode === "panel" || mode === "ask" || voice === "hearing" ? "" : toast
-    || (mode === "card" ? "" : running ? (state === "yielded" ? "You have the mouse. I'll wait." : "") : ended ? task.message : "");
+    || (mode === "card" ? ""
+      : heard ? `“${heard}”`
+      : running ? (state === "yielded" ? "You have the mouse. I'll wait." : "")
+      : waiting && heard === "" ? "I didn't catch that. Try again."
+      : ended ? task.message
+      : waiting && !tasks.length ? "Say what you need. I start when you pause." : "");
   const { face, size, low } = useMorph(mode, reply, !!snap);
 
   if (!snap) return null;
@@ -211,9 +233,15 @@ export default function App() {
   };
   const connected = snap.connected[snap.config.provider];
   const micOn = voice !== "off";
+  const talk = () => {
+    // Without a speech service, a click on the microphone leads to where one is added.
+    if (!micOn && !snap.voice_by) return show("settings", true);
+    if (!micOn && mode === "card" && !draft.trim()) fold(true);
+    api.voice(!micOn);
+  };
   const mic = (cls = "") => (
     <button type="button" className={`icon ${cls} ${micOn ? "live" : ""}`} aria-pressed={micOn} title={micOn ? "Stop listening" : "Talk to SkyShot"}
-      onClick={() => { if (!micOn && mode === "card" && !draft.trim()) fold(true); api.voice(!micOn); }}>
+      onClick={talk}>
       <Icon name={micOn ? "stop" : "wave"} />
     </button>
   );
@@ -247,7 +275,7 @@ export default function App() {
           <Choice value={panel!} set={setPanel} options={[["session", "Session"], ["settings", "Settings"]]} />
           <button className="icon" title="Close" onClick={() => fold(true)}><Icon name="close" /></button>
         </header>
-        {panel === "settings" ? <Settings snap={snap} save={save} refresh={refresh} />
+        {panel === "settings" ? <Settings snap={snap} save={save} refresh={refresh} toVoice={toVoice} />
           : <div className="feed"><History tasks={tasks} clear={() => { setTasks([]); api.forget(); }} /></div>}
       </div>
     );
@@ -284,7 +312,7 @@ export default function App() {
             <button className="icon" title={running ? "Type a change" : "Type"} onClick={type}><Icon name="type" /></button>
             {running ? (
               <>
-                <button className={`icon ${micOn ? "live" : ""}`} aria-pressed={micOn} title={micOn ? "Stop listening" : "Talk to SkyShot"} onClick={() => api.voice(!micOn)}><Icon name="mic" /></button>
+                <button className={`icon ${micOn ? "live" : ""}`} aria-pressed={micOn} title={micOn ? "Stop listening" : "Talk to SkyShot"} onClick={talk}><Icon name="mic" /></button>
                 <button className="icon" title={state === "paused" ? "Resume" : "Pause"} onClick={() => api.pause(state !== "paused")}><Icon name={state === "paused" ? "play" : "pause"} /></button>
               </>
             ) : (

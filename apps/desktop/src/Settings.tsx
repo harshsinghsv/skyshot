@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, Config, Preset, Snapshot } from "./api";
 import { Icon } from "./icons";
 
@@ -104,12 +104,51 @@ function Provider({ p, snap, save, refresh }: { p: Preset; snap: Snapshot; save:
   );
 }
 
-export function Settings({ snap, save, refresh }: { snap: Snapshot; save: (c: Config) => Promise<void>; refresh: () => Promise<void> }) {
+/** Adds a key for speech only. The model that does the work stays as it is. */
+function VoiceKey({ options, refresh }: { options: Preset[]; refresh: () => Promise<void> }) {
+  const [id, setId] = useState(options[0].id);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState("");
+  const p = options.find((o) => o.id === id) ?? options[0];
+  const add = async () => {
+    setBusy(true);
+    setBad("");
+    try {
+      await api.connect(p.id, key);
+      await refresh();
+    } catch (e) {
+      setBad(String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="provider-body voice-key" onSubmit={(e) => { e.preventDefault(); add(); }}>
+      {options.length > 1 && <Choice value={p.id} set={setId} options={options.map((o) => [o.id, o.name.replace("Google ", "")])} />}
+      <input aria-label={`${p.name} API key for voice`} type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={`Paste your ${p.name} key`} />
+      <div className="provider-actions">
+        <button type="submit" className="btn primary" disabled={busy || !key.trim()}>{busy ? "Checking" : "Turn on voice"}</button>
+        <button type="button" className="btn" onClick={() => api.keyPage(p.id)}>Get a key <Icon name="link" size={14} /></button>
+      </div>
+      {bad && <p className="note bad" role="alert">{bad}</p>}
+    </form>
+  );
+}
+
+export function Settings({ snap, save, refresh, toVoice }: { toVoice: boolean; snap: Snapshot; save: (c: Config) => Promise<void>; refresh: () => Promise<void> }) {
   const c = snap.config;
   const set = (patch: Partial<Config>) => save({ ...c, ...patch }).then(refresh);
   const [stt, setStt] = useState(c.stt_model);
   useEffect(() => setStt(c.stt_model), [c.stt_model]);
   const speakers = snap.presets.filter((p) => p.stt || p.local);
+  const name = (id: string) => snap.presets.find((p) => p.id === id)?.name ?? "";
+  const picked = snap.presets.find((p) => p.id === c.stt_provider);
+  const needs = picked ? (picked.stt ? [picked] : []) : ["groq", "nvidia", "openai", "google"].flatMap((id) => snap.presets.filter((p) => p.id === id));
+  const brain = snap.connected[c.provider] ? name(c.provider) : "";
+  const voice = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (toVoice) voice.current?.scrollIntoView();
+  }, [toVoice]);
 
   return (
     <div className="settings">
@@ -134,17 +173,30 @@ export function Settings({ snap, save, refresh }: { snap: Snapshot; save: (c: Co
             <Choice value={c.effort} set={(effort) => set({ effort })} options={[["instant", "Instant"], ["balanced", "Balanced"], ["deep", "Deep"]]} />
           </div>
           <Toggle on={c.ask_first} set={(ask_first) => set({ ask_first })} label="Ask before risky actions" hint="Paying, sending, deleting, or running terminal commands" />
-          <Toggle on={c.vision} set={(vision) => set({ vision })} label="Send screenshots to the model" hint="Turn off for text-only models. It then works from the list of controls" />
+          <Toggle on={c.vision} set={(vision) => set({ vision })} label="Send screenshots to the model" hint="Only when the list of buttons and fields isn't enough. Turn off for text-only models" />
         </div>
       </section>
 
-      <section>
+      <section ref={voice}>
         <h2>Voice</h2>
         <div className="card">
           <div className="row">
             <span className="row-text">
-              <span>Speech recognition</span>
-              <small>Automatic uses a Groq, OpenAI, Gemini or Mistral key you've added</small>
+              <span>{snap.voice_by ? "Voice is ready" : "Voice needs a speech key"}</span>
+              <small>
+                {snap.voice_by && snap.voice_by === c.provider ? `${name(snap.voice_by)} hears you and does the work, with one key.`
+                  : snap.voice_by ? `${name(snap.voice_by)} only turns your speech into text.${brain && ` ${brain} still does the work.`}`
+                  : picked ? `Add your ${picked.name} ${picked.stt ? "key" : "address under Models"} to use it for voice.`
+                  : brain ? `SkyShot can't use ${brain} to hear you. Add a key from one of these for speech only. ${brain} still does the work.`
+                  : "Add a key from one of these. It turns your speech into text."}
+              </small>
+            </span>
+          </div>
+          {!snap.voice_by && needs.length > 0 && <VoiceKey key={c.stt_provider} options={needs} refresh={refresh} />}
+          <div className="row">
+            <span className="row-text">
+              <span>Who listens</span>
+              <small>Automatic uses any key you've added that can</small>
             </span>
             <select aria-label="Speech recognition provider" value={c.stt_provider} onChange={(e) => set({ stt_provider: e.target.value, stt_model: "" })}>
               <option value="">Automatic</option>
@@ -153,7 +205,7 @@ export function Settings({ snap, save, refresh }: { snap: Snapshot; save: (c: Co
               ))}
             </select>
           </div>
-          {c.stt_provider && (
+          {c.stt_provider && snap.voice_by && (
             <div className="row">
               <span className="row-text"><span>Speech model</span></span>
               <input aria-label="Speech model" value={stt} placeholder={snap.presets.find((p) => p.id === c.stt_provider)?.stt || "model name"} onChange={(e) => setStt(e.target.value)} onBlur={() => stt !== c.stt_model && set({ stt_model: stt.trim() })} spellCheck={false} />

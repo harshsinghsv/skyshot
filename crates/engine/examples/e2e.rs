@@ -1,5 +1,5 @@
 //! End-to-end check with real mouse, keyboard and screen reading. Only the model is
-//! scripted. Takes about 20 seconds, during which it uses your mouse:
+//! scripted. Takes about 40 seconds, during which it uses your mouse:
 //!
 //!     cargo run --release -p skyshot-engine --example e2e
 
@@ -58,6 +58,43 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
             vec![line(0, json!({"a":"key","k":"f9"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
         } else {
             vec![line(0, json!({"a":"done","say":"checked"}))]
+        };
+    }
+    // The same errand twice, each reply starting after a second as a quick model's would:
+    // once looking at every new screen, and once written in one go.
+    if user.contains("save the city step by step") {
+        let city = id(user, "Edit \"City\"");
+        return match turns {
+            0 => vec![line(1000, json!({"a":"click","e":id(user, "Button \"More\"")}))],
+            _ if city == 999 => vec![line(1000, json!({"a":"wait","ms":100}))],
+            _ if user.contains("Saved Pune") => vec![line(1000, json!({"a":"done","say":"Saved."}))],
+            _ => vec![line(1000, json!({"a":"type","e":city,"t":"Pune"})), line(20, json!({"a":"click","e":id(user, "Button \"Save\"")}))],
+        };
+    }
+    if user.contains("save the city in one go") {
+        return vec![
+            line(1000, json!({"a":"click","e":id(user, "Button \"More\"")})),
+            line(20, json!({"a":"type","name":"City","t":"Pune"})),
+            line(20, json!({"a":"click","name":"Save"})),
+            line(20, json!({"a":"expect","t":"Saved Pune"})),
+            line(20, json!({"a":"done","say":"Saved."})),
+        ];
+    }
+    if user.contains("press the missing one") {
+        return if turns == 0 {
+            vec![line(0, json!({"a":"click","name":"Nowhere"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
+        } else {
+            vec![line(0, json!({"a":"done","say":"checked"}))]
+        };
+    }
+    if user.contains("wipe it by name") {
+        return vec![line(0, json!({"a":"click","name":"Delete"})), line(0, json!({"a":"done","say":"Wiped."}))];
+    }
+    if user.contains("sign in by name") {
+        return if turns == 0 {
+            vec![line(0, json!({"a":"type","name":"Secret","t":"hunter2"})), line(0, json!({"a":"done","say":"x"}))]
+        } else {
+            vec![line(0, json!({"a":"fail","say":"You'll need to type that yourself."}))]
         };
     }
     vec![line(0, json!({"a":"fail","say":"unscripted"}))]
@@ -128,11 +165,14 @@ fn test_window() -> Command {
     c
 }
 
-struct Kill(Child);
-impl Drop for Kill {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
+/// The test window, so that every way out can close it.
+static APP: Mutex<Option<Child>> = Mutex::new(None);
+
+fn quit(code: i32) -> ! {
+    if let Some(mut app) = APP.lock().take() {
+        let _ = app.kill();
     }
+    std::process::exit(code)
 }
 
 struct Bench {
@@ -189,7 +229,7 @@ impl Bench {
                 for (_, e) in &log {
                     println!("    {e:?}");
                 }
-                std::process::exit(1);
+                quit(1);
             }
         }
     }
@@ -207,7 +247,7 @@ async fn main() {
         println!("Can't run here: {e}");
         std::process::exit(2);
     }
-    let _app = Kill(test_window().spawn().unwrap());
+    *APP.lock() = Some(test_window().spawn().unwrap());
     let mut target = 0;
     for _ in 0..300 {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -216,7 +256,10 @@ async fn main() {
             break;
         }
     }
-    assert!(target != 0, "the test window didn't open");
+    if target == 0 {
+        println!("The test window didn't open.");
+        quit(1);
+    }
 
     let mut cfg = Config { provider: "custom".into(), ..Default::default() };
     cfg.bases.insert("custom".into(), base);
@@ -245,8 +288,39 @@ async fn main() {
     b.check("clicked the right button", st.contains("Greet Ada"), format!("({st:?})"));
     let n = seen.lock().len();
     b.check("dropped the unsupported option and retried", n >= 2 && seen.lock().last().unwrap().1.get("reasoning_effort").is_none(), format!("({n} requests)"));
-    let has_image = seen.lock().last().unwrap().1["messages"][1]["content"][1]["image_url"].is_object();
-    b.check("sent a screenshot", has_image, "");
+    let image = |r: &Value| r["messages"].as_array().unwrap().last().unwrap()["content"][1]["image_url"].is_object();
+    b.check("sent the list alone, since it says enough", !image(&seen.lock().last().unwrap().1), "");
+
+    // Every reply costs a second here, so the number of them is what counts.
+    let mut took = Vec::new();
+    for goal in ["save the city step by step", "save the city in one go"] {
+        let from = seen.lock().len();
+        let t = b.start(goal).await;
+        let (s, m) = b.finish().await;
+        let end = t.elapsed();
+        took.push(end);
+        for (at, e) in b.log.lock().iter().filter(|(_, e)| matches!(e, Event::Action { .. })) {
+            println!("  {:>6} ms {}", (*at - t).as_millis(), format!("{e:?}").chars().take(110).collect::<String>());
+        }
+        let st = b.control("Text", "Status").name;
+        b.check(goal, s == "done" && st.contains("Saved Pune"), format!("({s}: {m}, {st:?}, {} replies, {end:?})", seen.lock().len() - from));
+    }
+    b.check("one go is quicker", took[1] < took[0], format!("({:?} instead of {:?})", took[1], took[0]));
+
+    // A name that isn't there ends the plan, and the next look comes with a picture.
+    let t = b.start("press the missing one").await;
+    let (s, m) = b.finish().await;
+    b.check("gives up on a name that isn't there, and sends a picture", s == "done" && m == "checked" && image(&seen.lock().last().unwrap().1), format!("({s}: {m}, {:?})", t.elapsed()));
+
+    // The safety rules see the control itself, however it was asked for.
+    b.start("wipe it by name").await;
+    let asked = b.until(6, |e| matches!(e, Event::Approval { .. })).await.is_some();
+    b.engine.submit("no");
+    let (s, _) = b.finish().await;
+    b.check("asks before Delete when it's named, too", asked && s == "stopped", format!("({s})"));
+    b.start("sign in by name").await;
+    let (s, m) = b.finish().await;
+    b.check("won't type into a password field by name", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
 
     // Interrupting mid-keystroke redirects the same run.
     b.start("write a long essay").await;
@@ -271,13 +345,13 @@ async fn main() {
     b.check("stops", s == "stopped" && took < Duration::from_millis(150), format!("({s} after {took:?})"));
 
     // Risky click: declined, then allowed.
-    for (reply, want) in [("no", "Greet"), ("yes", "Delete")] {
+    for reply in ["no", "yes"] {
         b.start("tidy up").await;
         let asked = b.until(6, |e| matches!(e, Event::Approval { .. })).await.is_some();
         b.engine.submit(reply);
         let (s, _) = b.finish().await;
         let st = b.control("Text", "Status").name;
-        b.check(&format!("asks before Delete, and \"{reply}\" is respected"), asked && st.contains(want), format!("({s}, {st:?})"));
+        b.check(&format!("asks before Delete, and \"{reply}\" is respected"), asked && st.contains("Delete") == (reply == "yes"), format!("({s}, {st:?})"));
     }
 
     // Password fields are off limits.
@@ -296,7 +370,5 @@ async fn main() {
     b.check("double-checks a claim of success when the screen didn't change", fooled == 0, format!("(fooled {fooled} of 5 times)"));
 
     println!("\n{}", if b.failures == 0 { "All good.".into() } else { format!("{} failed", b.failures) });
-    let failed = b.failures > 0;
-    drop(_app);
-    std::process::exit(failed as i32);
+    quit((b.failures > 0) as i32);
 }

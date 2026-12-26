@@ -33,7 +33,8 @@ export interface Snapshot {
   key_store: string;
   running: boolean;
   voice: boolean;
-  voice_ready: boolean;
+  /** Id of the service that turns speech into text. Empty when none is set up. */
+  voice_by: string;
 }
 
 export type RunState = "thinking" | "acting" | "paused" | "yielded" | "hearing" | "approval";

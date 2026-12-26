@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+- Tasks that cross several screens take fewer replies from the model. It can now name a button or field that isn't on screen yet, and SkyShot waits for it to appear.
+- Screenshots are sent only when the list of buttons and fields isn't enough, which makes requests smaller and keeps more of your screen on your computer.
+- The model can check that something really shows up on screen before it says it's done.
+- NVIDIA is on the list of providers. If you had added it as a custom endpoint, SkyShot moves your key and model over.
+- One NVIDIA key now covers typing and voice.
+- Adding a key for voice no longer changes the model that does the work. Settings says who listens and who does the work.
+- Clicking the microphone without a speech key opens the place to add one, instead of showing an error.
+- SkyShot shows the words it heard, and says so when it didn't catch any.
+- If one speech service fails, voice tries the next one you have a key for.
+- When a model is slow to answer, SkyShot says so after 10 seconds, and stops after a minute instead of waiting on.
+- A model or service that can't take pictures right now no longer ends the task. SkyShot goes on without them.
+
 ## [1.1.1] - 2026-12-26
 
 - Groq's gpt-oss models work with screenshots turned on. They only read text, so SkyShot now leaves the screenshot out for them instead of stopping with an error. (#1)

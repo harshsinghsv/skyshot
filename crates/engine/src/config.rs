@@ -103,6 +103,16 @@ fn tidy_base(raw: &str, add_v1: bool) -> Result<String> {
 impl Config {
     pub fn load() -> Self {
         let mut c: Config = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if c.is_custom_nvidia() {
+            let k = key("custom");
+            // The old key goes last, so a failure on the way loses nothing.
+            if !k.is_empty() && set_key("nvidia", &k).is_ok() {
+                c.adopt_nvidia();
+                if c.save().is_ok() {
+                    let _ = set_key("custom", "");
+                }
+            }
+        }
         if c.provider.is_empty() {
             c.provider = PRESETS.iter().find(|p| !p.local && !key(p.id).is_empty()).map_or("", |p| p.id).into();
         }
@@ -141,29 +151,68 @@ impl Config {
         Ok(m)
     }
 
-    pub fn speech(&self) -> Result<Model> {
-        let id = if !self.stt_provider.is_empty() {
-            self.stt_provider.clone()
-        } else {
-            let able = |id: &str| preset(id).is_some_and(|p| !p.stt.is_empty()) && !key(id).is_empty();
-            let auto = if able(&self.provider) { Some(self.provider.clone()) } else { ["groq", "openai", "google", "mistral"].iter().find(|p| able(p)).map(|s| s.to_string()) };
-            match auto {
-                Some(a) => a,
-                None => bail!("Voice needs a Groq, OpenAI, Gemini or Mistral key. Add one in Settings."),
-            }
-        };
-        let mut m = self.endpoint(&id)?;
-        m.name = if self.stt_model.is_empty() { preset(&id).map_or("", |p| p.stt).into() } else { self.stt_model.clone() };
+    /// Speech services that can be used right now, best first. Picking one in Settings leaves
+    /// only that one; otherwise each key that can do it is a backup for the one before.
+    pub fn speech(&self) -> Result<Vec<Model>> {
+        if !self.stt_provider.is_empty() {
+            return Ok(vec![self.speaker(&self.stt_provider)?]);
+        }
+        let able = |id: &&str| preset(id).is_some_and(|p| !p.stt.is_empty()) && !key(id).is_empty();
+        let mut ids = vec![self.provider.as_str()];
+        ids.extend(["groq", "openai", "google", "mistral", "nvidia"].iter().filter(|i| **i != self.provider));
+        let all: Vec<Model> = ids.iter().filter(|i| able(i)).filter_map(|i| self.speaker(i).ok()).collect();
+        if all.is_empty() {
+            bail!("Voice needs a key from a service that understands speech. Add one under Voice in Settings.");
+        }
+        Ok(all)
+    }
+
+    fn speaker(&self, id: &str) -> Result<Model> {
+        let mut m = self.endpoint(id)?;
+        m.name = preset(id).map_or("", |p| p.stt).into();
+        if !self.stt_provider.is_empty() && !self.stt_model.is_empty() {
+            m.name = self.stt_model.clone();
+        }
         if m.name.is_empty() {
             bail!("Choose a speech model in Settings.");
         }
         Ok(m)
+    }
+
+    /// NVIDIA had to be added as a custom endpoint before it was on the list.
+    fn is_custom_nvidia(&self) -> bool {
+        self.bases.get("custom").is_some_and(|b| b.contains("integrate.api.nvidia.com"))
+    }
+
+    fn adopt_nvidia(&mut self) {
+        self.bases.remove("custom");
+        if let Some(m) = self.models.remove("custom") {
+            self.models.entry("nvidia".into()).or_insert(m);
+        }
+        for id in [&mut self.provider, &mut self.stt_provider] {
+            if id == "custom" {
+                *id = "nvidia".into();
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvidia_moves_out_of_the_custom_endpoint() {
+        let mut c = Config { provider: "custom".into(), ..Default::default() };
+        c.models.insert("custom".into(), "minimaxai/minimax-m3.1-flash".into());
+        c.bases.insert("custom".into(), "https://api.example.com/v1".into());
+        assert!(!c.is_custom_nvidia());
+        c.bases.insert("custom".into(), "https://integrate.api.nvidia.com/v1/chat/completions".into());
+        assert!(c.is_custom_nvidia());
+        c.adopt_nvidia();
+        assert_eq!((c.provider.as_str(), c.models["nvidia"].as_str()), ("nvidia", "minimaxai/minimax-m3.1-flash"));
+        assert!(!c.models.contains_key("custom") && !c.bases.contains_key("custom"));
+    }
 
     #[test]
     fn addresses_work_however_they_are_pasted() {

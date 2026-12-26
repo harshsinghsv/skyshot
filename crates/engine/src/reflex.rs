@@ -230,7 +230,7 @@ fn single(t: &str) -> Option<Action> {
         // Quoted text is literal. Otherwise "write a poem" is a job for the model.
         let quoted = text.len() > 2 && text.starts_with(['"', '“']) && text.ends_with(['"', '”']);
         if quoted {
-            return Some(Action::Type { t: text.trim_matches(['"', '“', '”']).into(), e: None, clear: false, enter: false });
+            return Some(Action::Type { t: text.trim_matches(['"', '“', '”']).into(), name: None, e: None, clear: false, enter: false });
         }
     }
     None

@@ -43,6 +43,7 @@ pub const PRESETS: &[Preset] = &[
     p("anthropic", "Anthropic", Wire::Anthropic, "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "https://platform.claude.com/settings/keys", ""),
     p("openai", "OpenAI", Wire::OpenAi, "https://api.openai.com/v1", "OPENAI_API_KEY", "https://platform.openai.com/api-keys", "gpt-4o-mini-transcribe"),
     p("google", "Google Gemini", Wire::Gemini, "https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY", "https://aistudio.google.com/apikey", "gemini-flash-latest"),
+    p("nvidia", "NVIDIA", Wire::OpenAi, "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY", "https://build.nvidia.com/settings/api-keys", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     p("groq", "Groq", Wire::OpenAi, "https://api.groq.com/openai/v1", "GROQ_API_KEY", "https://console.groq.com/keys", "whisper-large-v3-turbo"),
     p("openrouter", "OpenRouter", Wire::OpenAi, "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "https://openrouter.ai/keys", ""),
     p("cerebras", "Cerebras", Wire::OpenAi, "https://api.cerebras.ai/v1", "CEREBRAS_API_KEY", "https://cloud.cerebras.ai", ""),
@@ -182,6 +183,10 @@ fn effort_options(wire: Wire, e: Effort) -> Vec<Value> {
 
 fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks) -> Value {
     let image = |msg: &Msg| if q.no_images { None } else { msg.image.clone() };
+    let words = |msg: &Msg| match &msg.image {
+        Some(_) if q.no_images => format!("{}\n(The image couldn't be sent, and asking for one won't help. Go by the list.)", msg.text),
+        _ => msg.text.clone(),
+    };
     match m.wire {
         Wire::OpenAi => {
             let mut list = vec![json!({"role": "system", "content": system})];
@@ -189,10 +194,10 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
                 let role = if msg.role == Role::User { "user" } else { "assistant" };
                 list.push(match image(msg) {
                     Some(b64) => json!({"role": role, "content": [
-                        {"type": "text", "text": msg.text},
+                        {"type": "text", "text": words(msg)},
                         {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
                     ]}),
-                    None => json!({"role": role, "content": msg.text}),
+                    None => json!({"role": role, "content": words(msg)}),
                 });
             }
             let mut b = json!({"model": m.name, "messages": list, "stream": true});
@@ -213,7 +218,7 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
                     if let Some(b64) = image(msg) {
                         c.push(json!({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}}));
                     }
-                    c.push(json!({"type": "text", "text": msg.text}));
+                    c.push(json!({"type": "text", "text": words(msg)}));
                     json!({"role": role, "content": c})
                 })
                 .collect();
@@ -232,7 +237,7 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
                     if let Some(b64) = image(msg) {
                         c.push(json!({"inlineData": {"mimeType": "image/jpeg", "data": b64}}));
                     }
-                    c.push(json!({"text": msg.text}));
+                    c.push(json!({"text": words(msg)}));
                     json!({"role": role, "parts": c})
                 })
                 .collect();
@@ -262,7 +267,7 @@ fn auth(req: reqwest::RequestBuilder, m: &Model) -> reqwest::RequestBuilder {
 fn error_text(raw: &str) -> String {
     let v: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
     let v = if v.is_array() { v[0].clone() } else { v };
-    let msg = v["error"]["message"].as_str().or(v["error"].as_str()).or(v["message"].as_str()).unwrap_or(raw);
+    let msg = v["error"]["message"].as_str().or(v["error"].as_str()).or(v["message"].as_str()).or(v["detail"].as_str()).unwrap_or(raw);
     msg.chars().take(300).collect()
 }
 
@@ -289,6 +294,7 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
     };
 
     let mut transient = 0;
+    let mut blind = false;
     'attempt: loop {
         let resp = loop {
             let req = auth(http(&url).post(&url), m).json(&body(m, system, msgs, options.get(q.effort_idx), q));
@@ -321,6 +327,12 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                 tokio::time::sleep(Duration::from_millis(400 * transient)).await;
                 continue;
             }
+            // Trouble with pictures on their side needn't end the task. Next time may work again.
+            if matches!(status, 500 | 502 | 503 | 529) && !q.no_images && msgs.iter().any(|m| m.image.is_some()) {
+                q.no_images = true;
+                blind = true;
+                continue;
+            }
             if !matches!(status, 400 | 404 | 415 | 422) {
                 return Err(explain(status, &raw, m));
             }
@@ -330,7 +342,7 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
             } else if m.wire == Wire::OpenAi && !q.no_max && ["max_tokens", "output tokens", "context length"].iter().any(|w| low.contains(w)) {
                 q.no_max = true;
             // Groq's text-only models never mention the image, only that the content isn't plain text.
-            } else if ["image", "multimodal", "vision", "content must be a string"].iter().any(|w| low.contains(w))
+            } else if about_images(&low)
                 && !q.no_images
                 && msgs.iter().any(|m| m.image.is_some())
             {
@@ -341,7 +353,7 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                 return Err(explain(status, &raw, m));
             }
         };
-        quirks().lock().insert(qkey.clone(), q);
+        quirks().lock().insert(qkey.clone(), Quirks { no_images: q.no_images && !blind, ..q });
 
         let mut bytes = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
@@ -361,6 +373,12 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                 let line = String::from_utf8_lossy(&line);
                 let Some(data) = line.trim().strip_prefix("data:") else { continue };
                 let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                // NVIDIA accepts the request first and only then says that the model can't see.
+                if !sent && !q.no_images && msgs.iter().any(|m| m.image.is_some()) && !v["error"].is_null() && about_images(&v.to_string()) {
+                    q.no_images = true;
+                    quirks().lock().insert(qkey.clone(), q);
+                    continue 'attempt;
+                }
                 full |= out_of_room(m.wire, &v);
                 if let Some(text) = delta(m, &v)? {
                     sent |= !text.is_empty();
@@ -375,6 +393,12 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
         }
         return Ok(());
     }
+}
+
+/// Whether an error is about the screenshot that came along.
+fn about_images(error: &str) -> bool {
+    let low = error.to_lowercase();
+    ["image", "multimodal", "vision", "content must be a string"].iter().any(|w| low.contains(w))
 }
 
 /// The reply ended because it hit the length limit.
@@ -438,7 +462,7 @@ pub async fn list_models(m: &Model) -> Result<Vec<String>> {
             .collect(),
         _ => v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(String::from).collect(),
     };
-    const NOT_CHAT: &[&str] = &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "image", "imagen", "veo", "sora", "audio", "realtime", "guard", "rerank", "aqa", "orpheus"];
+    const NOT_CHAT: &[&str] = &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "image", "imagen", "veo", "sora", "audio", "realtime", "guard", "rerank", "aqa", "orpheus", "nvclip", "detector", "gliner", "riva"];
     out.retain(|n| !NOT_CHAT.iter().any(|x| n.to_lowercase().contains(x)));
     if m.wire != Wire::Anthropic {
         out.sort();
@@ -447,19 +471,45 @@ pub async fn list_models(m: &Model) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// NVIDIA lists its models to anyone, so a wrong key only shows once something is asked.
+pub async fn check_key(m: &Model) -> Result<()> {
+    let ask = json!({"model": m.name, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]});
+    let sent = auth(http(&m.base).post(format!("{}/chat/completions", m.base)), m).json(&ask).timeout(Duration::from_secs(10)).send().await;
+    match sent {
+        Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+            let status = r.status().as_u16();
+            Err(explain(status, &r.text().await.unwrap_or_default(), m))
+        }
+        // Busy or slow says nothing about the key.
+        _ => Ok(()),
+    }
+}
+
 /// Speech to text. `m.name` is the transcription model.
 pub async fn transcribe(m: &Model, wav: Vec<u8>) -> Result<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    const ASK: &str = "Transcribe this speech exactly, in the language spoken. Reply with only the words. If there is no speech, reply with nothing.";
     let resp = match m.wire {
+        // NVIDIA has no transcription address. One of its chat models listens instead.
+        Wire::OpenAi if m.provider == "nvidia" => auth(http(&m.base).post(format!("{}/chat/completions", m.base)), m).json(&json!({
+            "model": m.name,
+            "max_tokens": 1024,
+            "temperature": 0,
+            "chat_template_kwargs": {"enable_thinking": false},
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": ASK},
+                {"type": "input_audio", "input_audio": {"data": STANDARD.encode(wav), "format": "wav"}},
+            ]}],
+        })),
         Wire::OpenAi => {
             let part = reqwest::multipart::Part::bytes(wav).file_name("speech.wav").mime_str("audio/wav")?;
             let form = reqwest::multipart::Form::new().text("model", m.name.clone()).part("file", part);
             auth(http(&m.base).post(format!("{}/audio/transcriptions", m.base)), m).multipart(form)
         }
         Wire::Gemini => {
-            use base64::{engine::general_purpose::STANDARD, Engine};
             auth(http(&m.base).post(format!("{}/models/{}:generateContent", m.base, m.name)), m).json(&json!({
                 "contents": [{"role": "user", "parts": [
-                    {"text": "Transcribe this speech exactly, in the language spoken. Reply with only the words. If there is no speech, reply with nothing."},
+                    {"text": ASK},
                     {"inlineData": {"mimeType": "audio/wav", "data": STANDARD.encode(wav)}},
                 ]}],
             }))
@@ -478,6 +528,7 @@ pub async fn transcribe(m: &Model, wav: Vec<u8>) -> Result<String> {
     let v: Value = serde_json::from_str(&raw)?;
     let text = match m.wire {
         Wire::Gemini => v["candidates"][0]["content"]["parts"].as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect(),
+        Wire::OpenAi if m.provider == "nvidia" => v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string(),
         _ => v["text"].as_str().unwrap_or("").to_string(),
     };
     Ok(text.trim().to_string())
@@ -499,7 +550,7 @@ mod tests {
         talk_with(name, None, replies).await
     }
 
-    async fn talk_with(name: &str, image: Option<&str>, replies: Vec<String>) -> (Result<String>, Vec<String>) {
+    async fn serve(replies: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -523,6 +574,11 @@ mod tests {
             }
             seen
         });
+        (base, server)
+    }
+
+    async fn talk_with(name: &str, image: Option<&str>, replies: Vec<String>) -> (Result<String>, Vec<String>) {
+        let (base, server) = serve(replies).await;
         let m = Model { provider: "custom".into(), wire: Wire::OpenAi, base, key: String::new(), name: name.into() };
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         let msg = [Msg { role: Role::User, text: "hi".into(), image: image.map(String::from) }];
@@ -573,10 +629,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn drops_the_screenshot_when_told_inside_the_reply() {
+        let no = "data: {\"error\":{\"message\":\"Received multimodal data but multimodal processing is not enabled.\"}}\n\n";
+        let (r, seen) = talk_with("t-text-only-late", Some("AAAA"), vec![reply("200 OK", "", no), reply("200 OK", "", HELLO)]).await;
+        assert_eq!(r.unwrap(), "hello");
+        assert!(seen[0].contains("image_url") && !seen[1].contains("image_url"));
+    }
+
+    #[tokio::test]
+    async fn goes_on_without_the_picture_when_only_that_fails() {
+        let no = || reply("503 Service Unavailable", "", "{\"error\":\"screening is unavailable\"}");
+        for _ in 0..2 {
+            let (r, seen) = talk_with("t-pictures-down", Some("AAAA"), vec![no(), no(), no(), reply("200 OK", "", HELLO)]).await;
+            assert_eq!(r.unwrap(), "hello");
+            // The picture is tried again on the next request.
+            assert!(seen[2].contains("image_url") && !seen[3].contains("image_url") && seen[3].contains("Go by the list"));
+        }
+    }
+
+    #[tokio::test]
     async fn says_so_when_thinking_used_up_the_reply() {
         let b = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n";
         let e = talk("t-think", vec![reply("200 OK", "", b)]).await.0.unwrap_err().to_string();
         assert!(e.contains("thinking"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn nvidia_hears_through_a_chat_model() {
+        let (base, server) = serve(vec![reply("200 OK", "", "{\"choices\":[{\"message\":{\"content\":\" Open Notepad. \"}}]}")]).await;
+        let m = Model { provider: "nvidia".into(), wire: Wire::OpenAi, base, key: String::new(), name: "omni".into() };
+        assert_eq!(transcribe(&m, vec![1, 2, 3]).await.unwrap(), "Open Notepad.");
+        assert!(server.await.unwrap()[0].contains("input_audio"));
     }
 
     #[test]

@@ -31,7 +31,24 @@ let status = NSTextField(labelWithString: "Status: idle")
 status.frame = NSRect(x: 20, y: 40, width: 540, height: 24)
 view.addSubview(status)
 
+// "More" brings up a field and a button a moment later, like a dialog that takes time to open.
+let city = NSTextField(frame: NSRect(x: 20, y: 70, width: 250, height: 24))
+city.setAccessibilityLabel("City")
+let save = NSButton(title: "Save", target: nil, action: nil)
+save.frame = NSRect(x: 300, y: 66, width: 120, height: 32)
+
 class Presser: NSObject {
+    @objc func more(_ b: NSButton) {
+        status.stringValue = "Status: opening"
+        city.removeFromSuperview()
+        save.removeFromSuperview()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            city.stringValue = ""
+            view.addSubview(city)
+            view.addSubview(save)
+        }
+    }
+    @objc func saved(_ b: NSButton) { status.stringValue = "Status: Saved \(city.stringValue)" }
     @objc func pressed(_ b: NSButton) {
         if b.title != "Nothing" {
             status.stringValue = "Status: \(b.title) \(name.stringValue)"
@@ -45,6 +62,12 @@ for (i, title) in ["Greet", "Delete", "Nothing"].enumerated() {
     b.frame = NSRect(x: 20 + 140 * i, y: 100, width: 120, height: 32)
     view.addSubview(b)
 }
+
+save.target = presser
+save.action = #selector(Presser.saved(_:))
+let more = NSButton(title: "More", target: presser, action: #selector(Presser.more(_:)))
+more.frame = NSRect(x: 440, y: 100, width: 120, height: 32)
+view.addSubview(more)
 
 window.center()
 window.makeKeyAndOrderFront(nil)

@@ -10,36 +10,41 @@ use serde_json::Value;
 pub enum Action {
     Plan { t: String },
     Click {
-        #[serde(default)]
+        /// By visible name, for a control that may not be on screen yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         e: Option<u32>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<f64>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         y: Option<f64>,
         /// "left" (default), "right" or "double"
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         b: Option<String>,
     },
     Type {
         t: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         e: Option<u32>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         clear: bool,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         enter: bool,
     },
     Key { k: String },
     Scroll {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<u32>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         e: Option<u32>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<f64>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         y: Option<f64>,
     },
     Drag { x: f64, y: f64, x2: f64, y2: f64 },
@@ -47,9 +52,13 @@ pub enum Action {
     Url { u: String },
     Switch { w: String },
     Wait {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
     },
+    /// Goes on only once this text is on screen.
+    Expect { t: String },
+    /// Asks for a screenshot.
+    Look {},
     Ask { q: String },
     Done {
         #[serde(default)]
@@ -66,7 +75,7 @@ impl Action {
     pub fn acts(&self) -> bool {
         !matches!(
             self,
-            Action::Plan { .. } | Action::Wait { .. } | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
+            Action::Plan { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
         )
     }
 }
@@ -224,7 +233,7 @@ mod tests {
         let refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
         assert_eq!(
             all(&refs),
-            vec![Ok(Action::Type { t: "नमस्ते {\"x\"} é".into(), e: None, clear: false, enter: true })]
+            vec![Ok(Action::Type { t: "नमस्ते {\"x\"} é".into(), name: None, e: None, clear: false, enter: true })]
         );
     }
 
@@ -234,7 +243,7 @@ mod tests {
             "<thi", "nk>maybe {\"a\":\"fail\"}</think>Sure!\n```json\n",
             "{\"a\":\"click\",\"e\":4}\n```",
         ]);
-        assert_eq!(got, vec![Ok(Action::Click { e: Some(4), x: None, y: None, b: None })]);
+        assert_eq!(got, vec![Ok(Action::Click { name: None, e: Some(4), x: None, y: None, b: None })]);
     }
 
     #[test]
@@ -253,6 +262,16 @@ mod tests {
     fn notes_to_self_are_not_mistakes() {
         assert!(all(&["{\"thought\":\"open it\"}"]).is_empty());
         assert!(all(&["{\"action\":\"click\"}"])[0].is_err());
+    }
+
+    #[test]
+    fn names_checks_and_looks() {
+        let got = all(&[r#"{"a":"click","name":"Save"}{"a":"expect","t":"Saved"}{"a":"look"}"#]);
+        assert_eq!(got[0], Ok(Action::Click { name: Some("Save".into()), e: None, x: None, y: None, b: None }));
+        assert_eq!(got[1], Ok(Action::Expect { t: "Saved".into() }));
+        assert_eq!(got[2], Ok(Action::Look {}));
+        // The model reads its own lines back, so they stay as short as it wrote them.
+        assert_eq!(serde_json::to_string(got[0].as_ref().unwrap()).unwrap(), r#"{"a":"click","name":"Save"}"#);
     }
 
     #[test]

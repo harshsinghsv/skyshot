@@ -13,5 +13,14 @@ foreach ($n in 'Greet', 'Delete', 'Nothing') {
   $b.Add_Click({ if ($this.Text -ne 'Nothing') { $s.Text = "Status: $($this.Text) $($t.Text)"; $f.Text = "SkyShot Test Target - $($this.Text)" } })
   $f.Controls.Add($b); $i++
 }
+# "More" brings up a field and a button a moment later, like a dialog that takes time to open.
+$c = New-Object System.Windows.Forms.TextBox; $c.Location = '20,340'; $c.Width = 250; $c.AccessibleName = 'City'
+$v = New-Object System.Windows.Forms.Button; $v.Text = 'Save'; $v.Size = '120,30'; $v.Location = '300,335'
+$v.Add_Click({ $s.Text = "Status: Saved $($c.Text)" })
+$k = New-Object System.Windows.Forms.Timer; $k.Interval = 300
+$k.Add_Tick({ $k.Stop(); $f.Controls.Add($c); $f.Controls.Add($v) })
+$m = New-Object System.Windows.Forms.Button; $m.Text = 'More'; $m.Size = '120,40'; $m.Location = '440,240'
+$m.Add_Click({ $f.Controls.Remove($c); $f.Controls.Remove($v); $c.Text = ''; $s.Text = 'Status: opening'; $k.Start() })
+$f.Controls.Add($m)
 $f.Add_Shown({ $f.Activate() })
 [void]$f.ShowDialog()

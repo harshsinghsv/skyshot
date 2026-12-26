@@ -1,7 +1,7 @@
 # A harmless window for the end-to-end check to operate, on Linux.
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 w = Gtk.Window(title="SkyShot Test Target")
 w.set_default_size(620, 420)
@@ -38,6 +38,35 @@ for label in ("Greet", "Delete", "Nothing"):
     b = Gtk.Button(label=label)
     b.connect("clicked", pressed)
     row.pack_start(b, False, False, 0)
+
+# "More" brings up a field and a button a moment later, like a dialog that takes time to open.
+later = Gtk.Box(spacing=20)
+city = Gtk.Entry()
+city.get_accessible().set_name("City")
+save = Gtk.Button(label="Save")
+save.connect("clicked", lambda _: status.set_text("Status: Saved " + city.get_text()))
+later.pack_start(city, False, False, 0)
+later.pack_start(save, False, False, 0)
+later.show_all()
+later.set_no_show_all(True)
+later.hide()
+box.pack_start(later, False, False, 0)
+
+
+def reveal():
+    city.set_text("")
+    later.show()
+
+
+def ask_more(_):
+    status.set_text("Status: opening")
+    later.hide()
+    GLib.timeout_add(300, reveal)
+
+
+more = Gtk.Button(label="More")
+more.connect("clicked", ask_more)
+row.pack_start(more, False, False, 0)
 
 w.show_all()
 w.present()

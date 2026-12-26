@@ -13,7 +13,9 @@ use std::time::Duration;
 use crate::sys::eyes::Backend;
 use crate::win::Rect;
 
-const MAX_ELEMENTS: usize = 140;
+pub const MAX_ELEMENTS: usize = 140;
+/// Controls found by name are numbered from here, clear of the list the model has.
+const FOUND_FROM: u32 = 10_000;
 const MAX_TEXT: usize = 60;
 
 #[derive(Debug, Clone, Default)]
@@ -36,6 +38,7 @@ pub struct Located {
 
 enum Req {
     Snap { roots: Vec<isize>, area: Rect, text: bool, tx: Sender<Vec<El>> },
+    Find { roots: Vec<isize>, area: Rect, want: Want, tx: Sender<Vec<El>> },
     Locate { id: u32, tx: Sender<Option<Located>> },
     At { x: i32, y: i32, tx: Sender<Option<El>> },
     Holds { text: String, tx: Sender<Option<bool>> },
@@ -69,10 +72,22 @@ impl Eyes {
                         Req::Snap { roots, area, text, tx } => {
                             let mut found = Found::default();
                             eyes.snap(&roots, area, text, &mut found);
-                            live = found.0;
+                            live = found.list;
                             // Free before replying, or an immediate second look would be turned away.
                             flag.store(false, SeqCst);
                             let _ = tx.send(live.iter().map(|(e, _)| e.clone()).collect());
+                        }
+                        Req::Find { roots, area, want, tx } => {
+                            let mut found = Found { want: Some(want.clone()), ..Default::default() };
+                            eyes.snap(&roots, area, matches!(want, Want::Text(_)), &mut found);
+                            // Next to the list, not instead of it: later lines may still use its numbers.
+                            let from = live.last().map_or(0, |(e, _): &(El, _)| e.id).max(FOUND_FROM);
+                            let first = live.len();
+                            for (i, (mut e, node)) in found.list.into_iter().enumerate() {
+                                e.id = from + i as u32 + 1;
+                                live.push((e, node));
+                            }
+                            let _ = tx.send(live[first..].iter().map(|(e, _)| e.clone()).collect());
                         }
                         Req::Locate { id, tx } => {
                             let _ = tx.send(live.iter().find(|(e, _)| e.id == id).and_then(|(e, node)| {
@@ -114,6 +129,11 @@ impl Eyes {
         self.ask(1200, |tx| Req::Snap { roots, area, text, tx })
     }
 
+    /// Everything on screen right now that fits `want`. Each can be used with `locate`.
+    pub fn find(&self, roots: Vec<isize>, area: Rect, want: Want) -> Vec<El> {
+        self.ask(1200, |tx| Req::Find { roots, area, want, tx }).unwrap_or_default()
+    }
+
     pub fn locate(&self, id: u32) -> Option<Located> {
         self.ask(600, |tx| Req::Locate { id, tx }).flatten()
     }
@@ -149,18 +169,89 @@ impl El {
     }
 }
 
+/// What to look for when only one thing on screen matters.
+#[derive(Debug, Clone)]
+pub enum Want {
+    /// A control with this name, or one that has it in its name.
+    Named { name: String, field: bool },
+    /// This text, anywhere.
+    Text(String),
+}
+
+fn is_field(kind: &str) -> bool {
+    matches!(kind, "Edit" | "Document" | "ComboBox" | "Spinner")
+}
+
+/// Lower case, single spaces, without the "..." and shortcut that menus add.
+fn plain(s: &str) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    s.split('\t').next().unwrap_or("").trim_end_matches(['…', '.', ':', '*', ' ']).to_string()
+}
+
+/// "Save (Ctrl+S)" is still "Save", and "Inbox (3)" is still "Inbox".
+fn bare(s: &str) -> &str {
+    s.split_once(" (").map_or(s, |(a, _)| a)
+}
+
+fn has_words(text: &str, words: &str) -> bool {
+    !words.is_empty()
+        && text.match_indices(words).any(|(i, _)| {
+            let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() || c >= '\u{1100}');
+            edge(text[..i].chars().next_back()) && edge(text[i + words.len()..].chars().next())
+        })
+}
+
+impl Want {
+    fn fits(&self, el: &El) -> bool {
+        match self {
+            Want::Named { name, field } => (!field || is_field(&el.kind)) && has_words(&plain(&el.name), bare(&plain(name))),
+            Want::Text(t) => {
+                let t = plain(t);
+                !el.password && !t.is_empty() && (plain(&el.name).contains(&t) || plain(&el.value).contains(&t))
+            }
+        }
+    }
+}
+
+/// The controls that `name` means, and whether that's certain. A button that only has the
+/// name among other words is a guess, since the real one may still be on its way.
+pub fn named(els: &[El], name: &str) -> (Vec<El>, bool) {
+    let want = plain(name);
+    let same = |f: &dyn Fn(&str) -> bool| els.iter().filter(|e| f(&plain(&e.name))).cloned().collect::<Vec<_>>();
+    let mut hits = same(&|n| n == want);
+    if hits.is_empty() {
+        hits = same(&|n| bare(n) == bare(&want));
+    }
+    let sure = !hits.is_empty();
+    if !sure {
+        hits = els.to_vec();
+    }
+    if hits.iter().any(|e| e.enabled) {
+        hits.retain(|e| e.enabled);
+    }
+    // A button and the wrapper around it are one thing: keep the inner one.
+    let all = hits.clone();
+    hits.retain(|e| !all.iter().any(|o| o.id != e.id && e.rect != o.rect && e.rect.intersect(&o.rect) == Some(o.rect)));
+    hits.dedup_by(|a, b| a.rect == b.rect);
+    (hits, sure)
+}
+
 /// The numbered list being built, with each system's own handle to the live control.
-pub struct Found<N>(pub Vec<(El, N)>);
+pub struct Found<N> {
+    pub list: Vec<(El, N)>,
+    want: Option<Want>,
+    texts: usize,
+}
 
 impl<N> Default for Found<N> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self { list: Vec::new(), want: None, texts: 0 }
     }
 }
 
 impl<N> Found<N> {
     pub fn full(&self) -> bool {
-        self.0.len() >= MAX_ELEMENTS
+        self.list.len() - self.texts >= MAX_ELEMENTS
     }
 
     /// Adds a control if it's worth showing to the model, and numbers it.
@@ -168,9 +259,12 @@ impl<N> Found<N> {
         if self.full() || el.rect.w <= 3 || el.rect.h <= 3 {
             return;
         }
+        if self.want.as_ref().is_some_and(|w| !w.fits(&el)) {
+            return;
+        }
         el.name = clip(&el.name, 80);
         el.value = if el.password { "(hidden)".into() } else { clip(&el.value, 100) };
-        if el.kind == "Text" && (el.name.chars().count() < 2 || self.0.iter().filter(|(e, _)| e.kind == "Text").count() >= MAX_TEXT) {
+        if el.kind == "Text" && (el.name.chars().count() < 2 || self.texts >= MAX_TEXT) {
             return;
         }
         let typed = matches!(el.kind.as_str(), "Edit" | "Document" | "ComboBox");
@@ -179,14 +273,15 @@ impl<N> Found<N> {
         }
         // A link and the text inside it are one target, not two.
         let (x, y) = el.rect.center();
-        if !typed && self.0.iter().rev().take(6).any(|(e, _)| e.name == el.name && e.rect.contains(x, y)) {
+        if !typed && self.list.iter().rev().take(6).any(|(e, _)| e.name == el.name && e.rect.contains(x, y)) {
             return;
         }
         if el.value == el.name {
             el.value.clear();
         }
-        el.id = self.0.len() as u32 + 1;
-        self.0.push((el, node));
+        el.id = self.list.len() as u32 + 1;
+        self.texts += (el.kind == "Text") as usize;
+        self.list.push((el, node));
     }
 }
 
@@ -196,5 +291,53 @@ pub fn clip(s: &str, n: usize) -> String {
         s
     } else {
         s.chars().take(n - 1).chain(['…']).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(id: u32, kind: &str, name: &str, x: i32, w: i32) -> El {
+        El { id, kind: kind.into(), name: name.into(), rect: Rect { x, y: 0, w, h: 20 }, enabled: true, ..Default::default() }
+    }
+
+    #[test]
+    fn finds_what_a_name_means() {
+        let ids = |els: &[El], name: &str| {
+            let (hits, sure) = named(els, name);
+            (hits.iter().map(|e| e.id).collect::<Vec<_>>(), sure)
+        };
+        let els = [el(1, "Button", "Save As…", 0, 50), el(2, "Button", "Save", 100, 50)];
+        assert_eq!(ids(&els, "save"), (vec![2], true));
+        assert_eq!(ids(&els[..1], "Save"), (vec![1], false), "only a guess while the real one may still come");
+        assert_eq!(ids(&[el(1, "Button", "Save (Ctrl+S)", 0, 50)], "Save"), (vec![1], true));
+        assert_eq!(ids(&[el(1, "Button", "Add", 0, 50), el(2, "Button", "Add", 100, 50)], "Add"), (vec![1, 2], true));
+        // A row and the button filling part of it.
+        assert_eq!(ids(&[el(1, "ListItem", "Add", 0, 200), el(2, "Button", "Add", 10, 50)], "Add"), (vec![2], true));
+        let mut off = el(1, "Button", "Next", 0, 50);
+        off.enabled = false;
+        assert_eq!(ids(&[off, el(2, "Button", "Next", 100, 50)], "Next"), (vec![2], true));
+    }
+
+    #[test]
+    fn fits_whole_words_and_the_right_kind() {
+        let named = |name: &str, field| Want::Named { name: name.into(), field };
+        assert!(!named("Send", false).fits(&el(1, "Button", "Sender details", 0, 9)));
+        assert!(named("Send", false).fits(&el(1, "Button", "Send now", 0, 9)));
+        assert!(!named("Search", true).fits(&el(1, "Button", "Search", 0, 9)));
+        assert!(named("Search", true).fits(&el(1, "Edit", "Search mail", 0, 9)));
+        let mut secret = el(1, "Edit", "Password", 0, 9);
+        (secret.value, secret.password) = ("hunter2".into(), true);
+        assert!(!Want::Text("hunter2".into()).fits(&secret));
+    }
+
+    #[test]
+    fn text_does_not_crowd_out_controls() {
+        let mut f = Found::default();
+        (0..300).for_each(|i| f.add(el(0, "Text", &format!("line {i}"), i * 10, 9), ()));
+        assert!(!f.full());
+        (0..300).for_each(|i| f.add(el(0, "Button", &format!("button {i}"), i * 10, 9), ()));
+        assert_eq!((f.list.len(), f.texts, f.full()), (200, 60, true));
     }
 }
