@@ -40,6 +40,9 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
             line(600, json!({"a":"done","say":"Greeted Ada."})),
         ];
     }
+    if user.contains("warm up") {
+        return vec![line(0, json!({"a":"type","e":name,"t":"Ready तैयार","clear":true})), line(0, json!({"a":"done","say":"Warm."}))];
+    }
     if user.contains("write a long essay") {
         return vec![line(0, json!({"a":"type","e":name,"t":"apple ".repeat(900),"clear":true}))];
     }
@@ -268,6 +271,12 @@ async fn main() {
     let sink = log.clone();
     let engine = Engine::new(cfg, tokio::runtime::Handle::current(), move |e| sink.lock().push((Instant::now(), e)));
     let mut b = Bench { engine, log, eyes: Eyes::new(), target, failures: 0 };
+
+    // The first keystrokes after a Mac starts can take a second longer, whoever types them.
+    // That's the system loading, so it's shown but not held against the timing below.
+    let t = b.start("warm up").await;
+    let (s, m) = b.finish().await;
+    b.check("warms up", s == "done", format!("({s}: {m}, {:?})", t.elapsed()));
 
     // Actions run while the model is still writing.
     let t = b.start("greet Ada").await;
