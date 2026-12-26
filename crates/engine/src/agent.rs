@@ -26,9 +26,9 @@ const SHOT_WIDTH: i32 = 1280;
 const SLOW: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(60);
 /// How long a control that was asked for by name gets to appear.
-const APPEAR: Duration = Duration::from_secs(6);
+const APPEAR: Duration = Duration::from_secs(4);
 /// A screen that has stood still this long isn't about to grow one.
-const STILL: Duration = Duration::from_millis(1800);
+const STILL: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -87,6 +87,8 @@ struct Run {
     /// Everything the user has said in this run.
     said: String,
     actions: u32,
+    /// What has worked so far, for the model. Small ones start over when they aren't told.
+    did: Vec<String>,
     /// How many of them came before the last look.
     looked_at: u32,
     /// Something came up since the last look that wasn't there then, so the actions did work.
@@ -254,6 +256,7 @@ impl Engine {
             epoch: self.0.gate.epoch(),
             said: goal.clone(),
             actions: 0,
+            did: Vec::new(),
             looked_at: 0,
             moved: false,
             view: View { area: win::display_of(win::foreground_hwnd()), shot: (1, 1), win: None, els: vec![] },
@@ -330,7 +333,6 @@ impl Engine {
         steer: &mut mpsc::UnboundedReceiver<String>,
     ) -> (&'static str, String) {
         run.grid = model.grid();
-        let system = prompt(run.grid, cfg.vision);
         let mut history: Vec<Msg> = Vec::new();
         let mut head = {
             let mem = self.0.memory.lock();
@@ -345,6 +347,7 @@ impl Engine {
         };
         let mut effort = cfg.effort;
         let mut trouble = 0;
+        let mut second_look = false;
         let mut last = String::new();
         let mut repeats = 0;
         // Asking for the same thing twice usually means the first time didn't work.
@@ -361,7 +364,9 @@ impl Engine {
             }
             run.epoch = self.0.gate.epoch();
             self.emit(Event::State { state: "thinking" });
-            let (screen, image, before) = self.look(cfg, run, picture || trouble > 0).await;
+            let vision = cfg.vision && provider::sees(&model);
+            let system = prompt(run.grid, vision);
+            let (screen, image, before) = self.look(vision, run, picture || trouble > 0).await;
             picture = false;
             let had_image = image.is_some();
 
@@ -420,7 +425,7 @@ impl Engine {
                     wrote.push('\n');
                     if let Action::Look {} = a {
                         picture = true;
-                        if !cfg.vision || had_image && !touched {
+                        if !vision || had_image && !touched {
                             notes.push("There's nothing more to see: what you have is the screen as it is now. Act on it, ask, or finish.".into());
                             failed = true;
                         }
@@ -438,6 +443,12 @@ impl Engine {
                             break 'reply;
                         }
                         finish = Some(("done", say.clone()));
+                        break 'reply;
+                    }
+                    // It may have given up on a screen that was still opening.
+                    if matches!(a, Action::Fail { .. }) && !touched && run.actions > 0 && !second_look && self.settled_differently(run, &before).await {
+                        second_look = true;
+                        notes.push("Not given up yet: the screen has changed since you saw it. Look again.".into());
                         break 'reply;
                     }
                     let (note, flow) = self.perform(&a, run).await;
@@ -506,12 +517,11 @@ impl Engine {
             }
             // Instant by default; think harder only after something didn't work.
             trouble = if failed { trouble + 1 } else { 0 };
-            effort = if trouble >= 2 { effort.harder() } else { cfg.effort };
+            effort = if trouble >= 4 { effort.harder() } else { cfg.effort };
             if trouble >= 8 {
                 return ("failed", "I kept getting stuck on this one. Try telling me the next step.".into());
             }
-            head = if notes.is_empty() { "RESULT: ok".into() } else { format!("RESULT:\n{}", notes.join("\n")) };
-            head.push_str(&format!("\nThe task is still: {}", clip(&run.said, 600)));
+            head = result(&run.did, &notes, &run.said);
         }
         ("failed", format!("Stopped after {MAX_STEPS} rounds without finishing."))
     }
@@ -590,9 +600,8 @@ impl Engine {
         .unwrap_or(true)
     }
 
-    async fn look(&self, cfg: &Config, run: &mut Run, picture: bool) -> (String, Option<String>, Option<Thumb>) {
+    async fn look(&self, vision: bool, run: &mut Run, picture: bool) -> (String, Option<String>, Option<Thumb>) {
         let me = self.clone();
-        let vision = cfg.vision;
         let (view, shot, thumb, others) = tokio::task::spawn_blocking(move || {
             let w = working_window();
             let area = win::display_of(w.as_ref().map_or(0, |w| w.hwnd));
@@ -829,6 +838,7 @@ impl Engine {
         let n = run.actions;
         match result {
             Ok(Ok(note)) => {
+                run.did.push(label.clone());
                 self.emit(Event::Action { n, label, ok: true, ms });
                 (note, Flow::Next)
             }
@@ -1188,6 +1198,23 @@ pub fn tells_enough(w: Option<&Win>, els: &[El]) -> bool {
     !apps::is_browser(&w.process) && (field || els.iter().filter(useful).filter(|e| !frame(e) && e.kind != "MenuItem").count() >= 2)
 }
 
+/// What the model is told before it sees the screen again.
+fn result(did: &[String], notes: &[String], task: &str) -> String {
+    let mut s = String::from("RESULT:");
+    if notes.is_empty() {
+        s.push_str(" ok");
+    }
+    for n in notes {
+        s.push_str(&format!("\n{n}"));
+    }
+    if !did.is_empty() {
+        let last = &did[did.len().saturating_sub(12)..];
+        s.push_str(&format!("\nAlready done, in this order: {}. Don't repeat these unless the screen shows that one didn't work.", last.join("; ")));
+    }
+    s.push_str(&format!("\nThe task: {}\nIf the screen shows it's finished, reply with done. Otherwise do only what's left.", clip(task, 600)));
+    s
+}
+
 fn halt_flow(h: Halt) -> (String, Flow) {
     match h {
         Halt::Stopped => (String::new(), Flow::End("stopped", String::new())),
@@ -1276,6 +1303,15 @@ Example, for "wake me at 7" with a clock app in front, where 4 is Button "Add al
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_model_what_is_already_done() {
+        let s = result(&["Click “More”".into(), "Type “Pune”".into()], &[], "save Pune");
+        assert!(s.starts_with("RESULT: ok\nAlready done, in this order: Click “More”; Type “Pune”."), "{s}");
+        assert!(!result(&[], &["It failed.".into()], "x").contains("Already done"));
+        let many: Vec<String> = (0..30).map(|i| format!("step {i}")).collect();
+        assert!(!result(&many, &[], "x").contains("step 17;") && result(&many, &[], "x").contains("step 29"));
+    }
 
     #[test]
     fn knows_when_a_picture_is_needed() {

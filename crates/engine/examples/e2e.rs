@@ -83,6 +83,14 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
             line(20, json!({"a":"done","say":"Saved."})),
         ];
     }
+    // Looks while "More" is still opening, and gives up on what isn't there yet.
+    if user.contains("find the city") {
+        return match turns {
+            0 => vec![line(0, json!({"a":"click","e":id(user, "Button \"More\"")}))],
+            _ if id(user, "Edit \"City\"") == 999 => vec![line(0, json!({"a":"fail","say":"No city here."}))],
+            _ => vec![line(0, json!({"a":"done","say":"Found it."}))],
+        };
+    }
     if user.contains("press the missing one") {
         return if turns == 0 {
             vec![line(0, json!({"a":"click","name":"Nowhere"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
@@ -299,6 +307,10 @@ async fn main() {
     b.check("dropped the unsupported option and retried", n >= 2 && seen.lock().last().unwrap().1.get("reasoning_effort").is_none(), format!("({n} requests)"));
     let image = |r: &Value| r["messages"].as_array().unwrap().last().unwrap()["content"][1]["image_url"].is_object();
     b.check("sent the list alone, since it says enough", !image(&seen.lock().last().unwrap().1), "");
+
+    b.start("find the city").await;
+    let (st, m) = b.finish().await;
+    b.check("looks again before giving up", m == "Found it.", format!("({st}: {m})"));
 
     // Every reply costs a second here, so the number of them is what counts.
     let mut took = Vec::new();

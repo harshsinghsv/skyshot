@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
@@ -282,6 +282,23 @@ fn explain(status: u16, raw: &str, m: &Model) -> anyhow::Error {
     }
 }
 
+/// How long to leave pictures out after a service failed on one. Doubles while it keeps failing.
+const PICTURE_REST: Duration = Duration::from_secs(20);
+const LONGEST_REST: Duration = Duration::from_secs(300);
+
+/// Models that failed on a picture they could do without: since when, and for how long to rest.
+fn picture_trouble() -> &'static Mutex<HashMap<String, (Instant, Duration)>> {
+    static T: OnceLock<Mutex<HashMap<String, (Instant, Duration)>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// Whether it's worth sending this model a picture right now.
+pub fn sees(m: &Model) -> bool {
+    let id = format!("{}|{}", m.provider, m.name);
+    let text_only = quirks().lock().iter().any(|(k, q)| q.no_images && k.strip_prefix(&id).is_some_and(|r| r.starts_with('|')));
+    !text_only && picture_trouble().lock().get(&id).is_none_or(|(since, rest)| since.elapsed() >= *rest)
+}
+
 /// Streams the reply's text into `tx`. Dropping the receiver cancels the request.
 pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: Sender<String>) -> Result<()> {
     let options = effort_options(m.wire, effort);
@@ -322,15 +339,16 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                 tokio::time::sleep(Duration::from_millis(s * 1000 + 200)).await;
                 continue;
             }
-            if matches!(status, 500 | 502 | 503 | 529) && transient < 2 {
-                transient += 1;
-                tokio::time::sleep(Duration::from_millis(400 * transient)).await;
-                continue;
-            }
-            // Trouble with pictures on their side needn't end the task. Next time may work again.
+            // It may be only the picture they can't handle, so go on without it at once instead
+            // of making the user wait for more tries.
             if matches!(status, 500 | 502 | 503 | 529) && !q.no_images && msgs.iter().any(|m| m.image.is_some()) {
                 q.no_images = true;
                 blind = true;
+                continue;
+            }
+            if matches!(status, 500 | 502 | 503 | 529) && transient < 2 {
+                transient += 1;
+                tokio::time::sleep(Duration::from_millis(400 * transient)).await;
                 continue;
             }
             if !matches!(status, 400 | 404 | 415 | 422) {
@@ -354,6 +372,14 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
             }
         };
         quirks().lock().insert(qkey.clone(), Quirks { no_images: q.no_images && !blind, ..q });
+        let id = format!("{}|{}", m.provider, m.name);
+        if blind {
+            let mut all = picture_trouble().lock();
+            let rest = all.get(&id).map_or(PICTURE_REST, |(_, last)| (*last * 2).min(LONGEST_REST));
+            all.insert(id, (Instant::now(), rest));
+        } else if !q.no_images && msgs.iter().any(|m| m.image.is_some()) {
+            picture_trouble().lock().remove(&id);
+        }
 
         let mut bytes = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
@@ -639,12 +665,20 @@ mod tests {
     #[tokio::test]
     async fn goes_on_without_the_picture_when_only_that_fails() {
         let no = || reply("503 Service Unavailable", "", "{\"error\":\"screening is unavailable\"}");
-        for _ in 0..2 {
-            let (r, seen) = talk_with("t-pictures-down", Some("AAAA"), vec![no(), no(), no(), reply("200 OK", "", HELLO)]).await;
-            assert_eq!(r.unwrap(), "hello");
-            // The picture is tried again on the next request.
-            assert!(seen[2].contains("image_url") && !seen[3].contains("image_url") && seen[3].contains("Go by the list"));
-        }
+        let m = |name: &str| Model { provider: "custom".into(), wire: Wire::OpenAi, base: String::new(), key: String::new(), name: name.into() };
+        assert!(sees(&m("t-pictures-down")));
+        let (r, seen) = talk_with("t-pictures-down", Some("AAAA"), vec![no(), reply("200 OK", "", HELLO)]).await;
+        assert_eq!(r.unwrap(), "hello");
+        assert!(seen[0].contains("image_url") && !seen[1].contains("image_url") && seen[1].contains("Go by the list"));
+        assert!(!sees(&m("t-pictures-down")) && sees(&m("t-pictures")), "only that model rests from pictures");
+        // Longer the next time, and forgotten once a picture gets through.
+        let rest = || picture_trouble().lock().get("custom|t-pictures-down").map(|(_, r)| *r);
+        assert_eq!(rest(), Some(PICTURE_REST));
+        talk_with("t-pictures-down", Some("AAAA"), vec![no(), reply("200 OK", "", HELLO)]).await.0.unwrap();
+        assert_eq!(rest(), Some(PICTURE_REST * 2));
+        talk_with("t-pictures-down", Some("AAAA"), vec![reply("200 OK", "", HELLO)]).await.0.unwrap();
+        assert_eq!(rest(), None);
+        assert!(sees(&m("t-pictures-down")));
     }
 
     #[tokio::test]
