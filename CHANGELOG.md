@@ -1,9 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.1] - 2026-12-26
 
 - Groq's gpt-oss models work with screenshots turned on. They only read text, so SkyShot now leaves the screenshot out for them instead of stopping with an error. (#1)
 - The model list no longer offers Orpheus, which makes speech and can't chat. Thanks to @shivansmh. (#2, #3)
+
+### Good to know
+- Voice with a real microphone and full tasks with each provider still need more testing.
 
 ## [1.1.0] - 2026-12-26
 
