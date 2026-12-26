@@ -1,11 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.3] - 2026-12-26
 
 - Much faster when a service refuses screenshots, as NVIDIA does for some models at times. SkyShot goes on without the picture at once, and leaves pictures out for a while.
 - SkyShot tells the model which steps already worked, so smaller models stop repeating a finished task.
 - A button or text that never shows up is given up on sooner.
 - SkyShot looks again before giving up on a screen that was still opening.
+
+### Good to know
+- Voice with a real microphone and full tasks with each provider still need more testing.
 
 ## [1.1.2] - 2026-12-26
 
