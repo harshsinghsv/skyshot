@@ -329,7 +329,8 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                 q.old_max_tokens = true;
             } else if m.wire == Wire::OpenAi && !q.no_max && ["max_tokens", "output tokens", "context length"].iter().any(|w| low.contains(w)) {
                 q.no_max = true;
-            } else if (low.contains("image") || low.contains("multimodal") || low.contains("vision"))
+            // Groq's text-only models never mention the image, only that the content isn't plain text.
+            } else if ["image", "multimodal", "vision", "content must be a string"].iter().any(|w| low.contains(w))
                 && !q.no_images
                 && msgs.iter().any(|m| m.image.is_some())
             {
@@ -495,6 +496,10 @@ mod tests {
 
     /// Serves `replies` in order, one per connection. Returns the text and the requests seen.
     async fn talk(name: &str, replies: Vec<String>) -> (Result<String>, Vec<String>) {
+        talk_with(name, None, replies).await
+    }
+
+    async fn talk_with(name: &str, image: Option<&str>, replies: Vec<String>) -> (Result<String>, Vec<String>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -520,7 +525,7 @@ mod tests {
         });
         let m = Model { provider: "custom".into(), wire: Wire::OpenAi, base, key: String::new(), name: name.into() };
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let msg = [Msg { role: Role::User, text: "hi".into(), image: None }];
+        let msg = [Msg { role: Role::User, text: "hi".into(), image: image.map(String::from) }];
         let r = stream(&m, "s", &msg, Effort::Instant, tx).await;
         let mut out = String::new();
         while let Some(t) = rx.recv().await {
@@ -557,6 +562,14 @@ mod tests {
         let (r, seen) = talk("t-max", vec![no, reply("200 OK", "", HELLO)]).await;
         assert_eq!(r.unwrap(), "hello");
         assert!(seen[0].contains("8192") && !seen[1].contains("8192"));
+    }
+
+    #[tokio::test]
+    async fn drops_the_screenshot_for_a_text_only_model() {
+        let no = reply("400 Bad Request", "", "{\"error\":{\"message\":\"'messages.1' : for 'role:user' the following must be satisfied[('messages[1].content' : messages[1].content must be a string)]\"}}");
+        let (r, seen) = talk_with("t-text-only", Some("AAAA"), vec![no, reply("200 OK", "", HELLO)]).await;
+        assert_eq!(r.unwrap(), "hello");
+        assert!(seen[0].contains("image_url") && !seen[1].contains("image_url"));
     }
 
     #[tokio::test]
