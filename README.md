@@ -4,7 +4,7 @@
 
 <br>
 
-**[Download for Windows](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_x64-setup.exe)** &nbsp;·&nbsp; **[macOS](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_universal.dmg)** &nbsp;·&nbsp; **[Linux](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_amd64.AppImage)** &nbsp;·&nbsp; **[Website](https://skyshot.harshhh.me/)**
+**[Download for Windows](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_x64-setup.exe)** &nbsp;·&nbsp; **[macOS](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_universal.dmg)** &nbsp;·&nbsp; **[Linux](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_amd64.AppImage)** &nbsp;·&nbsp; **[Website](https://skyshot.harshhh.me/)**
 
 Free and open source. Bring your own model.
 
@@ -60,11 +60,11 @@ Keep an eye on important tasks. An unfamiliar button label can slip past the che
 
 | | Download | Also available |
 | --- | --- | --- |
-| **Windows** 10 and 11 | [**.exe**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_x64-setup.exe) | |
-| **macOS** 11 or later, Apple silicon and Intel | [**.dmg**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_universal.dmg) | |
-| **Linux** 64-bit, with an X11 session | [**.AppImage**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_amd64.AppImage) | [.deb](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot_1.1.0_amd64.deb), [.rpm](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.0/SkyShot-1.1.0-1.x86_64.rpm) |
+| **Windows** 10 and 11 | [**.exe**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_x64-setup.exe) | |
+| **macOS** 11 or later, Apple silicon and Intel | [**.dmg**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_universal.dmg) | |
+| **Linux** 64-bit, with an X11 session | [**.AppImage**](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_amd64.AppImage) | [.deb](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot_1.1.1_amd64.deb), [.rpm](https://github.com/harshsinghsv/skyshot/releases/download/v1.1.1/SkyShot-1.1.1-1.x86_64.rpm) |
 
-These are version 1.1.0. Newer versions appear on the [releases page](https://github.com/harshsinghsv/skyshot/releases/latest).
+These are version 1.1.1. Newer versions appear on the [releases page](https://github.com/harshsinghsv/skyshot/releases/latest).
 
 <details>
 <summary><b>Seeing a security warning?</b></summary>
