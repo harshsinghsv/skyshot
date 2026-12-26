@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.2] - 2026-12-26
 
 - Tasks that cross several screens take fewer replies from the model. It can now name a button or field that isn't on screen yet, and SkyShot waits for it to appear.
 - Screenshots are sent only when the list of buttons and fields isn't enough, which makes requests smaller and keeps more of your screen on your computer.
@@ -11,8 +11,11 @@
 - Clicking the microphone without a speech key opens the place to add one, instead of showing an error.
 - SkyShot shows the words it heard, and says so when it didn't catch any.
 - If one speech service fails, voice tries the next one you have a key for.
-- When a model is slow to answer, SkyShot says so after 10 seconds, and stops after a minute instead of waiting on.
+- When a model is slow to answer, SkyShot says so after 10 seconds, and on Instant it stops after a minute instead of waiting forever.
 - A model or service that can't take pictures right now no longer ends the task. SkyShot goes on without them.
+
+### Good to know
+- Voice with a real microphone and full tasks with each provider still need more testing.
 
 ## [1.1.1] - 2026-12-26
 
