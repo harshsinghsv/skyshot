@@ -4,7 +4,7 @@
 
 <br>
 
-**[Download for Windows](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_x64-setup.exe)** &nbsp;·&nbsp; **[macOS](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_universal.dmg)** &nbsp;·&nbsp; **[Linux](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_amd64.AppImage)** &nbsp;·&nbsp; **[Website](https://skyshot.harshhh.me/)**
+**[Download for Windows](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_x64-setup.exe)** &nbsp;·&nbsp; **[macOS](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_universal.dmg)** &nbsp;·&nbsp; **[Linux](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_amd64.AppImage)** &nbsp;·&nbsp; **[Website](https://skyshot.harshhh.me/)**
 
 Free and open source. Bring your own model.
 
@@ -60,11 +60,11 @@ Keep an eye on important tasks. An unfamiliar button label can slip past the che
 
 | | Download | Also available |
 | --- | --- | --- |
-| **Windows** 10 and 11 | [**.exe**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_x64-setup.exe) | |
-| **macOS** 11 or later, Apple silicon and Intel | [**.dmg**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_universal.dmg) | |
-| **Linux** 64-bit, with an X11 session | [**.AppImage**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_amd64.AppImage) | [.deb](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot_2.0.2_amd64.deb), [.rpm](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.2/SkyShot-2.0.2-1.x86_64.rpm) |
+| **Windows** 10 and 11 | [**.exe**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_x64-setup.exe) | |
+| **macOS** 11 or later, Apple silicon and Intel | [**.dmg**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_universal.dmg) | |
+| **Linux** 64-bit, with an X11 session | [**.AppImage**](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_amd64.AppImage) | [.deb](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot_2.0.3_amd64.deb), [.rpm](https://github.com/harshsinghsv/skyshot/releases/download/v2.0.3/SkyShot-2.0.3-1.x86_64.rpm) |
 
-These are version 2.0.2. Newer versions appear on the [releases page](https://github.com/harshsinghsv/skyshot/releases/latest).
+These are version 2.0.3. Newer versions appear on the [releases page](https://github.com/harshsinghsv/skyshot/releases/latest).
 
 <details>
 <summary><b>Seeing a security warning?</b></summary>
@@ -106,16 +106,16 @@ Point at the bar to type a change, talk or pause. Drag it anywhere you like. The
 | --- | --- |
 | Open or hide SkyShot | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> |
 | Stop right now | <kbd>Esc</kbd> twice, or say "stop" |
-| Change its mind | Say or type the correction: "SkyShot, no, Saturday morning" |
+| Change its mind | Say or type the correction: "No, Saturday morning" |
 | Pause | Say "wait", then "continue" |
 | Take over for a moment | Use your mouse. It resumes about a second after you let go |
-| Answer an approval | Click, or say "SkyShot, yes" or "SkyShot, no" |
+| Answer an approval | Click, or say "SkyShot, yes" or "no" |
 
 Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use a model at all.
 
-**Voice.** Click the microphone and talk. After that, start with its name: "SkyShot, open my email". Other people talking in the room are ignored. Somewhere quiet, you can turn off **Only listen for "SkyShot"** in Settings and just talk.
+**Voice.** Click the sound wave and talk. SkyShot works out which sentences are meant for it and ignores other talk in the room, though not perfectly. A yes to an approval needs its name: "SkyShot, yes". In a noisy room, turn on **Only listen for "SkyShot"** in Settings, and it acts only on what starts with its name.
 
-A small neural network on your computer tells voices from noise, and only voices are sent on, including those of people nearby, to find out whether they said "SkyShot". Turning it into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same.
+A small neural network on your computer tells voices from noise, and only voices are sent on, including those of people nearby. The words then go to the model you chose, which decides whether they were meant for SkyShot, unless you turned on **Only listen for "SkyShot"**. Turning speech into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same.
 
 ## Models
 
@@ -195,7 +195,7 @@ The interface is React; everything else is one Rust process, with no background 
 
 ## Status
 
-SkyShot is new. The engine is covered by unit tests and an end-to-end test that uses the real mouse and keyboard with a scripted model. Not yet tested: live runs against each provider, voice with a real microphone, and multi-monitor setups. If something breaks, please [open an issue](https://github.com/harshsinghsv/skyshot/issues) with the provider and model you used.
+SkyShot is new. The engine is covered by unit tests and an end-to-end test that uses the real mouse and keyboard with a scripted model. Not yet tested: live runs against each provider and multi-monitor setups. Voice has had only a short try with a real microphone, on Windows. If something breaks, please [open an issue](https://github.com/harshsinghsv/skyshot/issues) with the provider and model you used.
 
 Windows is the most tested system. macOS and Linux support is newer. On Linux, how well SkyShot reads an app depends on the app: GTK and Qt apps are usually fine, while Chrome and Electron apps may need to be started with `--force-renderer-accessibility`.
 
