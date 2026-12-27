@@ -56,6 +56,7 @@ export type EngineEvent =
   | { type: "voice"; phase: VoicePhase }
   | { type: "level"; v: number }
   | { type: "heard"; text: string }
+  | { type: "unnamed" }
   | { type: "error"; message: string };
 
 /** `version` is the newer one, once found. `percent` is null unless it is being fetched. */

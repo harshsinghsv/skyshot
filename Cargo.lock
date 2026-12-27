@@ -3925,7 +3925,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skyshot"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "skyshot-engine"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3963,7 +3963,7 @@ dependencies = [
 
 [[package]]
 name = "skyshot-installer"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "fontdue",
  "tiny-skia",

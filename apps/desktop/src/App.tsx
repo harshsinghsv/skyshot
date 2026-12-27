@@ -127,6 +127,9 @@ export default function App() {
           case "heard":
             setHeard(e.text);
             break;
+          case "unnamed":
+            setToast("I heard you. Start with “SkyShot” and I’ll do it.");
+            break;
           case "error":
             setToast(e.message);
             break;

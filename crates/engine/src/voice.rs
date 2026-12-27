@@ -170,12 +170,14 @@ impl<F: FnMut(Heard)> Ear<F> {
 
 const ONSET_FRAMES: u32 = 5; // 100 ms of voice before we call it speech
 const END_FRAMES: u32 = 32; // 640 ms of quiet ends the sentence
-const MIN_VOICED: u32 = 11; // under 220 ms is a cough
+const MIN_VOICED: u32 = 8; // under 160 ms is a cough; a quick "stop" is about 200
 const PREROLL: usize = 22 * FRAME; // keep 440 ms from before the onset
 const MAX_LEN: usize = 30 * RATE;
 /// How sure the detector must be that it hears a voice, to start and to go on.
 const SURE: f32 = 0.85;
 const LIKELY: f32 = 0.5;
+/// Softer than this is silence on any microphone. Laptop ones can be very quiet.
+const QUIETEST: f32 = 0.0015;
 
 /// Decides where a sentence starts and ends. It takes a voice, and one that stands out from
 /// the room: someone at this computer is louder than a television next door.
@@ -204,7 +206,7 @@ impl Vad {
             // The bars move for a voice, not for a fan.
             out.push(Heard::Level(if voice > LIKELY { (rms * 9.0).min(1.0) } else { 0.0 }));
         }
-        let threshold = (self.floor * 2.5).max(0.006);
+        let threshold = (self.floor * 2.5).max(QUIETEST);
         // Once talking, a lower bar keeps soft word endings.
         let loud = if self.talking { voice > LIKELY && rms > threshold * 0.5 } else { voice > SURE && rms > threshold };
         self.buf.extend_from_slice(f);
@@ -268,7 +270,7 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 pub fn addressed(text: &str) -> Option<String> {
     const LEAD: &[&str] = &["hey", "hi", "hello", "ok", "okay", "so", "um", "uh", "yeah", "yes", "please", "and", "now"];
     let words: Vec<(usize, &str)> = text.split_whitespace().map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w)).collect();
-    let plain = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let plain = |w: &str| w.chars().filter(|c| c.is_alphanumeric() || ('\u{900}'..='\u{963}').contains(c)).collect::<String>().to_lowercase();
     let mut opens = true;
     let mut i = 0;
     while i < words.len() {
@@ -284,13 +286,17 @@ pub fn addressed(text: &str) -> Option<String> {
             }
         }
         let w = words[i].1;
-        opens = w.ends_with(['.', '!', '?', ';']) || opens && LEAD.contains(&plain(w).as_str());
+        opens = w.ends_with(['.', '!', '?', ';', '।']) || opens && LEAD.contains(&plain(w).as_str());
         i += 1;
     }
     None
 }
 
 fn sounds_like_name(w: &str) -> bool {
+    // Hindi speech comes back in its own script, with the vowels written several ways.
+    if let Some(rest) = ["स्काई", "स्काइ", "स्काय"].iter().find_map(|sky| w.strip_prefix(sky)) {
+        return matches!(rest, "शॉट" | "शाट" | "शोट" | "शौट" | "शॉर्ट" | "शार्ट");
+    }
     const NAME: &[u8] = b"skyshot";
     if !w.starts_with("sk") || !(6..=9).contains(&w.len()) {
         return false;
@@ -341,6 +347,12 @@ mod tests {
     }
 
     #[test]
+    fn hears_a_soft_voice_and_a_short_word() {
+        assert!(matches!(run(&[(1000, 0.0004, 0.1), (900, 0.003, 0.98), (1000, 0.0004, 0.1)])[..], [Heard::Start, Heard::Speech(_)]), "a quiet laptop microphone");
+        assert!(matches!(run(&[(1000, 0.002, 0.1), (180, 0.2, 0.98), (1000, 0.002, 0.1)])[..], [Heard::Start, Heard::Speech(_)]), "a quick \"stop\"");
+    }
+
+    #[test]
     fn a_cough_is_noise_and_a_pause_is_not_the_end() {
         assert_eq!(run(&[(500, 0.002, 0.1), (120, 0.3, 0.95), (1000, 0.002, 0.1)]), vec![Heard::Start, Heard::Noise]);
         let h = run(&[(500, 0.002, 0.1), (400, 0.2, 0.95), (300, 0.002, 0.1), (400, 0.2, 0.95), (1000, 0.002, 0.1)]);
@@ -367,6 +379,9 @@ mod tests {
         yes("Sky shop, close this tab", "close this tab");
         yes("He never called back. Sky shot, open my email", "open my email");
         yes("SkyShot", "");
+        yes("स्काईशॉट, यूट्यूब खोलो", "यूट्यूब खोलो");
+        yes("स्काई शॉट यूट्यूब खोलो।", "यूट्यूब खोलो।");
+        assert_eq!(addressed("स्काई नीला है"), None);
         for t in [
             "open notepad", "Yes.", "Stop it, that tickles", "we tried SkyShot yesterday", "take a screenshot", "The sky is short on clouds",
             "Skype me later", "sky sports is on", "", "Skating is fun", "a snapshot of it",

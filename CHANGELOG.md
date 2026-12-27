@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.2] - 2026-12-27
+
+- After a task you gave by voice, SkyShot listens for 30 seconds, so you can go on without saying its name again.
+- If it hears you but you didn't start with its name, it says so. Before, it stayed silent, which looked like a broken microphone.
+- It hears softer voices, quiet laptop microphones, and a quick "stop".
+- It knows its name when the speech service writes it in Hindi.
+
 ## [2.0.1] - 2026-12-27
 
 - On Windows, SkyShot reads the part of a web page you'd have to scroll to, and scrolls to a button or field there by itself. Very long pages are still read as it scrolls. The text it reads there goes to your model provider like the rest of the screen.

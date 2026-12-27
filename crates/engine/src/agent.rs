@@ -1,5 +1,6 @@
 //! The loop: look, stream actions, run each one as it arrives, check what changed.
 
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,9 @@ const APPEAR: Duration = Duration::from_secs(4);
 /// A screen that has stood still this long isn't about to grow one.
 const STILL: Duration = Duration::from_millis(1000);
 /// How long SkyShot takes anything said as meant for it, once it has been addressed.
-const OPEN_EARS: Duration = Duration::from_secs(10);
+const OPEN_EARS: Duration = Duration::from_secs(30);
+/// How often to point out that a sentence was heard but didn't start with the name.
+const HINT_AGAIN: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -47,6 +50,8 @@ pub enum Event {
     /// Voice phase: "off", "waiting" (for its name), "listening", "hearing" or "transcribing"
     Voice { phase: &'static str },
     Level { v: f32 },
+    /// Someone spoke, but not to SkyShot by name, so nothing was done.
+    Unnamed,
     /// What was said. Empty when no words came through.
     Heard { text: String },
     Error { message: String },
@@ -67,6 +72,9 @@ struct Inner {
     voice: Mutex<Option<Voice>>,
     /// Until when the user can speak without saying "SkyShot" first.
     open_until: Mutex<Option<Instant>>,
+    /// The last task was given by voice, so the next one probably will be too.
+    spoken: AtomicBool,
+    hinted: Mutex<Option<Instant>>,
     rt: tokio::runtime::Handle,
 }
 
@@ -124,6 +132,8 @@ impl Engine {
             runs: Mutex::new(0),
             voice: Mutex::new(None),
             open_until: Mutex::new(None),
+            spoken: AtomicBool::new(false),
+            hinted: Mutex::new(None),
             rt,
         }));
         let weak = Arc::downgrade(&me.0);
@@ -232,6 +242,8 @@ impl Engine {
             *slot = Some(tx);
         }
         self.0.gate.arm();
+        // While it works, only its name gets through.
+        self.0.open_until.lock().take();
         let me = self.clone();
         self.0.rt.spawn(async move { me.run(text, rx).await });
     }
@@ -293,7 +305,8 @@ impl Engine {
             mem.drain(..extra);
         }
         self.0.steer.lock().take();
-        if status == "question" {
+        // A conversation goes on without the name each time.
+        if self.0.spoken.swap(false, SeqCst) || status == "question" {
             self.open_ears();
         }
         self.emit(Event::Finished { status, message, ms: t0.elapsed().as_millis() as u64, actions: run.actions, instant: was_instant });
@@ -1210,7 +1223,7 @@ impl Engine {
     }
 
     /// For a moment, takes whatever is said: right after the microphone is turned on, after
-    /// "SkyShot" on its own, and after SkyShot asked something.
+    /// "SkyShot" on its own, after a spoken task, and after SkyShot asked something.
     fn open_ears(&self) {
         if !self.voice_on() {
             return;
@@ -1298,9 +1311,18 @@ impl Engine {
             None if open => return self.emit(Event::Heard { text: String::new() }),
             // Stopping is always safe, so it needs no name.
             None if self.running() && matches!(reflex::intent(text), Some(Intent::Stop | Intent::Pause)) => text.trim().to_string(),
-            None => return,
+            None => {
+                // Without a word about it, this looks like a microphone that doesn't work.
+                let due = self.0.hinted.lock().is_none_or(|t| t.elapsed() > HINT_AGAIN);
+                if !noise && !self.running() && due {
+                    *self.0.hinted.lock() = Some(Instant::now());
+                    self.emit(Event::Unnamed);
+                }
+                return;
+            }
         };
         self.0.open_until.lock().take();
+        self.0.spoken.store(true, SeqCst);
         self.emit(Event::Heard { text: told.clone() });
         self.submit(&told);
     }
