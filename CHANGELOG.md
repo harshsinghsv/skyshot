@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.3] - 2026-12-27
+
+- You no longer need to say "SkyShot". Turn on the microphone and talk. Your model tells requests from other talk in the room, so what is said near the microphone goes to it as text. For a noisy room, turn on **Only listen for "SkyShot"** in Settings.
+- Fixed: SkyShot counted your own voice as room noise. If it missed your first word, it could miss the rest too.
+- A pause for breath no longer splits what you say into two requests.
+- When the speech service is busy or hangs, SkyShot asks again instead of losing what you said.
+- An approval still needs a click or "SkyShot, yes". Only what you type or say with the name counts as permission, so an overheard "delete it" can't skip the question.
+
 ## [2.0.2] - 2026-12-27
 
 - After a task you gave by voice, SkyShot listens for 30 seconds, so you can go on without saying its name again.

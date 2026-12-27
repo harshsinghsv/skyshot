@@ -11,7 +11,7 @@ export interface Config {
   vision: boolean;
   ask_first: boolean;
   voice_replies: boolean;
-  by_name: boolean;
+  name_only: boolean;
   stt_provider: string;
   stt_model: string;
   theme: "system" | "dark" | "light";
@@ -56,7 +56,7 @@ export type EngineEvent =
   | { type: "voice"; phase: VoicePhase }
   | { type: "level"; v: number }
   | { type: "heard"; text: string }
-  | { type: "unnamed" }
+  | { type: "unnamed"; name_only: boolean }
   | { type: "error"; message: string };
 
 /** `version` is the newer one, once found. `percent` is null unless it is being fetched. */

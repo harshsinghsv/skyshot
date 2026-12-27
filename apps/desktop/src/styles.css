@@ -124,6 +124,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 
 .ask-in { width: 330px; padding: 13px 10px 10px; }
 .ask-in p { min-height: 32px; padding: 0 6px 0 43px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; user-select: text; }
+.ask-in p small { display: block; margin-top: 4px; color: var(--dim); font-size: 13px; }
 .ask-in div { display: flex; gap: 8px; margin-top: 14px; }
 .ask-in .btn { flex: 1; justify-content: center; }
 

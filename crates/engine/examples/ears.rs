@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use skyshot_engine::voice::{addressed, is_noise, listen_to, Heard};
+use skyshot_engine::voice::{addressed, is_noise, listen_to, meant, Heard};
 use skyshot_engine::{provider, Config};
 
 #[tokio::main]
@@ -16,6 +16,8 @@ async fn main() {
         let c = Config { stt_provider: p, ..Config::load() };
         c.speech().expect("connect it in SkyShot first").remove(0)
     });
+    // The model chosen in SkyShot says what was meant for it when the name is missing.
+    let judge = Config::load().model().ok();
     for file in args {
         let wav = std::fs::read(&file).expect("the file");
         let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap()) as usize;
@@ -34,10 +36,23 @@ async fn main() {
             };
             let t = Instant::now();
             match provider::transcribe(m, w).await {
-                Ok(s) => println!("   {secs:.1} s, understood in {:.1} s: {s:?} -> {}", t.elapsed().as_secs_f64(), match addressed(&s) {
-                    Some(r) if !is_noise(&s) => format!("DOES {r:?}"),
-                    _ => "ignored".into(),
-                }),
+                Ok(s) => {
+                    let took = t.elapsed().as_secs_f64();
+                    let t = Instant::now();
+                    let does = match addressed(&s) {
+                        _ if is_noise(&s) => "ignored".into(),
+                        Some(r) => format!("DOES {r:?}, by name"),
+                        None => match &judge {
+                            Some(j) => match meant(j, &s, "").await {
+                                Ok(true) => format!("DOES it, judged in {:.1} s", t.elapsed().as_secs_f64()),
+                                Ok(false) => format!("ignored, judged in {:.1} s", t.elapsed().as_secs_f64()),
+                                Err(e) => format!("no verdict: {e}"),
+                            },
+                            None => "ignored".into(),
+                        },
+                    };
+                    println!("   {secs:.1} s, understood in {took:.1} s: {s:?} -> {does}");
+                }
                 Err(e) => println!("   {secs:.1} s, {e}"),
             }
         }

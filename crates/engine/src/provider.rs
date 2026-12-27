@@ -538,14 +538,47 @@ pub async fn check_key(m: &Model) -> Result<()> {
 
 /// Speech to text. `m.name` is the transcription model.
 pub async fn transcribe(m: &Model, wav: Vec<u8>) -> Result<String> {
-    for _ in 0..2 {
+    overtake(Duration::from_millis(2200), || transcribe_patiently(m, wav.clone())).await
+}
+
+/// Runs a request, and if it hangs for `patience`, a second one beside it. The first answer wins.
+pub(crate) async fn overtake<T, F: std::future::Future<Output = Result<T>>>(patience: Duration, ask: impl Fn() -> F) -> Result<T> {
+    let first = ask();
+    tokio::pin!(first);
+    if let Ok(r) = tokio::time::timeout(patience, &mut first).await {
+        return r;
+    }
+    let second = ask();
+    tokio::pin!(second);
+    tokio::select! {
+        r = &mut first => if r.is_ok() { r } else { second.await },
+        r = &mut second => if r.is_ok() { r } else { first.await },
+    }
+}
+
+async fn transcribe_patiently(m: &Model, wav: Vec<u8>) -> Result<String> {
+    for wait in [0, 1000, 2000] {
         match transcribe_once(m, wav.clone()).await {
             Err(e) if never_left(&e) => continue,
+            // Too many requests this minute. Dropping what was said would be worse than being late.
+            Err(e) if e.is::<Busy>() => tokio::time::sleep(Duration::from_millis(wait + 700)).await,
             r => return r,
         }
     }
     transcribe_once(m, wav).await
 }
+
+/// The provider's answer to too many requests.
+#[derive(Debug)]
+struct Busy(String);
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Busy {}
 
 async fn transcribe_once(m: &Model, wav: Vec<u8>) -> Result<String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -584,7 +617,8 @@ async fn transcribe_once(m: &Model, wav: Vec<u8>) -> Result<String> {
     let status = resp.status();
     let raw = resp.text().await?;
     if !status.is_success() {
-        return Err(explain(status.as_u16(), &raw, m));
+        let e = explain(status.as_u16(), &raw, m);
+        return Err(if status.as_u16() == 429 { Busy(e.to_string()).into() } else { e });
     }
     let v: Value = serde_json::from_str(&raw)?;
     let text = match m.wire {
@@ -598,6 +632,26 @@ async fn transcribe_once(m: &Model, wav: Vec<u8>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hanging_request_is_overtaken() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let run = |times: [u64; 2], fails: [bool; 2]| {
+            let n = std::cell::Cell::new(0);
+            let r = rt.block_on(overtake(Duration::from_millis(20), || {
+                let i = n.replace(n.get() + 1);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(times[i])).await;
+                    if fails[i] { bail!("no") } else { Ok(i) }
+                }
+            }));
+            (r.ok(), n.get())
+        };
+        assert_eq!(run([1, 1], [false; 2]), (Some(0), 1), "a quick answer needs no second request");
+        assert_eq!(run([400, 5], [false; 2]), (Some(1), 2));
+        assert_eq!(run([60, 5], [false, true]), (Some(0), 2), "a failure doesn't count as an answer");
+        assert_eq!(run([1, 1], [true, false]), (None, 1), "nor is a plain failure asked again here");
+    }
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const HELLO: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";

@@ -239,7 +239,7 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
               <input aria-label="Speech model" value={stt} placeholder={snap.presets.find((p) => p.id === c.stt_provider)?.stt || "model name"} onChange={(e) => setStt(e.target.value)} onBlur={() => stt !== c.stt_model && set({ stt_model: stt.trim() })} spellCheck={false} />
             </div>
           )}
-          <Toggle on={c.by_name} set={(by_name) => set({ by_name })} label="Only listen for “SkyShot”" hint="Say “SkyShot, open my email”. Other voices in the room are ignored. Turn this off only somewhere quiet" />
+          <Toggle on={c.name_only} set={(name_only) => set({ name_only })} label="Only listen for “SkyShot”" hint="For noisy rooms. When this is off, just talk, and your model tells requests from other talk" />
           <Toggle on={c.voice_replies} set={(voice_replies) => set({ voice_replies })} label="Speak results" hint="One short sentence at the end. Start talking to cut it off" />
         </div>
       </section>

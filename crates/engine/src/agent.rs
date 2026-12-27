@@ -50,8 +50,9 @@ pub enum Event {
     /// Voice phase: "off", "waiting" (for its name), "listening", "hearing" or "transcribing"
     Voice { phase: &'static str },
     Level { v: f32 },
-    /// Someone spoke, but not to SkyShot by name, so nothing was done.
-    Unnamed,
+    /// Someone spoke, but it didn't seem meant for SkyShot, so nothing was done.
+    /// `name_only`: because the name is required.
+    Unnamed { name_only: bool },
     /// What was said. Empty when no words came through.
     Heard { text: String },
     Error { message: String },
@@ -64,7 +65,7 @@ struct Inner {
     eyes: Eyes,
     cfg: RwLock<Config>,
     emit: Emit,
-    steer: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    steer: Mutex<Option<mpsc::UnboundedSender<Told>>>,
     approval: Mutex<Option<oneshot::Sender<bool>>>,
     /// Earlier requests this session and how they ended, for "now do the same for…".
     memory: Mutex<Vec<(String, String)>>,
@@ -74,7 +75,14 @@ struct Inner {
     open_until: Mutex<Option<Instant>>,
     /// The last task was given by voice, so the next one probably will be too.
     spoken: AtomicBool,
+    /// The task being worked on.
+    doing: Mutex<Option<String>>,
     hinted: Mutex<Option<Instant>>,
+    talk: Mutex<Talk>,
+    /// Set while testing: listens and decides, but does nothing.
+    rehearsal: AtomicBool,
+    /// Held while a sentence is dealt with, to keep them in order.
+    turn: tokio::sync::Mutex<()>,
     rt: tokio::runtime::Handle,
 }
 
@@ -101,6 +109,8 @@ struct Run {
     epoch: u64,
     /// Everything the user has said in this run.
     said: String,
+    /// The part of it that is surely the user's, and so counts as permission.
+    sure: String,
     actions: u32,
     /// What has worked so far, for the model. Small ones start over when they aren't told.
     did: Vec<String>,
@@ -133,7 +143,11 @@ impl Engine {
             voice: Mutex::new(None),
             open_until: Mutex::new(None),
             spoken: AtomicBool::new(false),
+            doing: Mutex::new(None),
             hinted: Mutex::new(None),
+            talk: Mutex::default(),
+            rehearsal: AtomicBool::new(false),
+            turn: tokio::sync::Mutex::new(()),
             rt,
         }));
         let weak = Arc::downgrade(&me.0);
@@ -207,6 +221,15 @@ impl Engine {
     /// The one entry point for everything the user types or says. Starts a run, or
     /// stops, pauses, answers or redirects the current one.
     pub fn submit(&self, text: &str) {
+        self.take(text, true)
+    }
+
+    /// `sure`: typed or said by name. Anything else may have come from someone in the room, so
+    /// it starts and steers tasks but never stands for permission.
+    fn take(&self, text: &str, sure: bool) {
+        if self.0.rehearsal.load(SeqCst) {
+            return;
+        }
         let text = text.trim().to_string();
         if text.is_empty() {
             return;
@@ -221,7 +244,7 @@ impl Engine {
                 Some(Intent::No) if waiting => return self.approve(false),
                 _ => {}
             }
-            let sent = self.0.steer.lock().as_ref().is_some_and(|tx| tx.send(text.clone()).is_ok());
+            let sent = self.0.steer.lock().as_ref().is_some_and(|tx| tx.send(Told { text: text.clone(), sure }).is_ok());
             if sent {
                 self.0.gate.redirect();
                 self.0.gate.set_paused(false);
@@ -245,10 +268,10 @@ impl Engine {
         // While it works, only its name gets through.
         self.0.open_until.lock().take();
         let me = self.clone();
-        self.0.rt.spawn(async move { me.run(text, rx).await });
+        self.0.rt.spawn(async move { me.run(text, sure, rx).await });
     }
 
-    async fn run(&self, goal: String, mut steer: mpsc::UnboundedReceiver<String>) {
+    async fn run(&self, goal: String, sure: bool, mut steer: mpsc::UnboundedReceiver<Told>) {
         let t0 = Instant::now();
         let id = {
             let mut r = self.0.runs.lock();
@@ -262,6 +285,7 @@ impl Engine {
             (None, Ok(m)) => m.name,
             _ => String::new(),
         };
+        *self.0.doing.lock() = Some(goal.clone());
         self.emit(Event::Started { id, goal: goal.clone(), model: label });
 
         // Hand the screen back to whatever the user was in before they came to SkyShot.
@@ -276,6 +300,7 @@ impl Engine {
 
         let mut run = Run {
             epoch: self.0.gate.epoch(),
+            sure: if sure { goal.clone() } else { String::new() },
             said: goal.clone(),
             actions: 0,
             did: Vec::new(),
@@ -313,7 +338,7 @@ impl Engine {
         // Something said in the last instant shouldn't vanish.
         if status != "stopped" {
             if let Ok(late) = steer.try_recv() {
-                self.submit(&late);
+                self.take(&late.text, late.sure);
             }
         }
     }
@@ -357,7 +382,7 @@ impl Engine {
         cfg: &Config,
         model: Model,
         run: &mut Run,
-        steer: &mut mpsc::UnboundedReceiver<String>,
+        steer: &mut mpsc::UnboundedReceiver<Told>,
     ) -> (&'static str, String) {
         run.grid = model.grid();
         let mut history: Vec<Msg> = Vec::new();
@@ -384,8 +409,11 @@ impl Engine {
             if let Err(e) = self.wait_clear().await {
                 return e;
             }
-            while let Ok(t) = steer.try_recv() {
+            while let Ok(Told { text: t, sure }) = steer.try_recv() {
                 run.said.push_str(&format!("\n{t}"));
+                if sure {
+                    run.sure.push_str(&format!("\n{t}"));
+                }
                 head.push_str(&format!("\nTHE USER JUST SAID: {t}\n(This overrides earlier instructions where they conflict.)"));
                 picture = true;
             }
@@ -842,7 +870,7 @@ impl Engine {
 
         // 2. Ask first if it matters.
         let here = tokio::task::spawn_blocking(win::foreground).await.unwrap_or(None);
-        let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.said);
+        let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.sure);
         let grant = match &verdict {
             Verdict::Ask(q) => Some((here.as_ref().map(|w| w.hwnd), q.clone())),
             _ => None,
@@ -1197,6 +1225,7 @@ impl Engine {
         if self.voice_on() {
             return;
         }
+        self.0.talk.lock().part.clear();
         if let Err(e) = self.config().speech() {
             return self.emit(Event::Error { message: e.to_string() });
         }
@@ -1241,12 +1270,20 @@ impl Engine {
     }
 
     fn ears_open(&self) -> bool {
-        !self.config().by_name || self.0.open_until.lock().is_some_and(|t| Instant::now() < t)
+        self.0.open_until.lock().is_some_and(|t| Instant::now() < t)
+    }
+
+    /// Plays a mono recording to SkyShot at its own speed, as if it came from the microphone.
+    /// From then on SkyShot shows what it would do and does none of it. For `examples/rehearse.rs`.
+    pub fn rehearse(&self, samples: &[f32], rate: usize) {
+        self.0.rehearsal.store(true, SeqCst);
+        let me = self.clone();
+        crate::voice::play(samples, rate, move |h| me.heard(h));
     }
 
     fn rest_phase(&self) {
         if self.voice_on() {
-            self.emit(Event::Voice { phase: if self.ears_open() { "listening" } else { "waiting" } });
+            self.emit(Event::Voice { phase: if self.ears_open() || !self.config().name_only { "listening" } else { "waiting" } });
         }
     }
 
@@ -1256,76 +1293,228 @@ impl Engine {
             // Freeze the moment they start talking, before a word is recognised. Not for a voice
             // that may be anyone's, or a chatty room would keep every task on hold.
             Heard::Start => {
-                if self.ears_open() {
+                self.0.talk.lock().starts();
+                let open = self.ears_open();
+                if open {
                     self.0.gate.set_speaking(true);
+                }
+                if open || !self.config().name_only {
                     self.emit(Event::Voice { phase: "hearing" });
                 }
             }
             Heard::Noise => {
                 self.0.gate.set_speaking(false);
                 self.rest_phase();
+                // It may have come after half a sentence, which is then all there is.
+                let me = self.clone();
+                self.0.rt.spawn(async move {
+                    let _turn = me.0.turn.lock().await;
+                    let id = me.0.talk.lock().last;
+                    me.said(id, "", false).await;
+                });
             }
             Heard::Speech(wav) => {
                 // Whether it was speaking freely is settled by when the sentence began.
                 let open = self.ears_open() || self.0.gate.speaking();
-                if open {
+                if open || !self.config().name_only {
                     self.emit(Event::Voice { phase: "transcribing" });
                 }
+                let id = self.0.talk.lock().ended();
                 let me = self.clone();
                 self.0.rt.spawn(async move {
-                    let result = match me.config().speech() {
-                        Ok(all) => {
-                            let mut r = Ok(String::new());
-                            for m in &all {
-                                let next = provider::transcribe(m, wav.clone()).await;
-                                // If every service fails, the first one's reason is the useful one.
-                                if next.is_ok() || r.is_ok() {
-                                    r = next;
-                                }
-                                if r.is_ok() {
-                                    break;
-                                }
-                            }
-                            r
+                    // The words are worked out at once, but sentences are dealt with in order.
+                    let words = me.0.rt.spawn(transcript(me.config(), wav));
+                    let _turn = me.0.turn.lock().await;
+                    let text = match words.await {
+                        Ok(Ok(t)) => t,
+                        Ok(Err(e)) => {
+                            me.emit(Event::Error { message: e.to_string() });
+                            String::new()
                         }
-                        Err(e) => Err(e),
+                        Err(_) => String::new(),
                     };
-                    match result {
-                        Ok(t) => me.said(&t, open),
-                        Err(e) => me.emit(Event::Error { message: e.to_string() }),
+                    let done = me.said(id, &text, open).await;
+                    if done {
+                        me.0.gate.set_speaking(false);
+                        me.rest_phase();
                     }
-                    me.0.gate.set_speaking(false);
-                    me.rest_phase();
                 });
             }
         }
     }
 
-    /// Acts on a sentence if it was meant for SkyShot. `open`: it needn't start with the name.
-    fn said(&self, text: &str, open: bool) {
-        let noise = crate::voice::is_noise(text);
-        let told = match crate::voice::addressed(text) {
-            Some(rest) if rest.is_empty() => return self.open_ears(),
-            Some(rest) => rest,
-            None if open && !noise => text.trim().to_string(),
-            None if open => return self.emit(Event::Heard { text: String::new() }),
-            // Stopping is always safe, so it needs no name.
-            None if self.running() && matches!(reflex::intent(text), Some(Intent::Stop | Intent::Pause)) => text.trim().to_string(),
-            None => {
-                // Without a word about it, this looks like a microphone that doesn't work.
-                let due = self.0.hinted.lock().is_none_or(|t| t.elapsed() > HINT_AGAIN);
-                if !noise && !self.running() && due {
-                    *self.0.hinted.lock() = Some(Instant::now());
-                    self.emit(Event::Unnamed);
-                }
-                return;
-            }
+    /// Whether a sentence without the name was meant for SkyShot. `open`: it was said right after
+    /// something SkyShot did, so without an answer from the model it probably was.
+    async fn meant(&self, text: &str, open: bool) -> bool {
+        let running = self.running();
+        let intent = reflex::intent(text);
+        if self.0.approval.lock().is_some() {
+            return refuses(text);
+        }
+        if running && intent == Some(Intent::Yes) {
+            return false;
+        }
+        if running && intent.is_some() || !running && reflex::plan(text).is_some() {
+            return true;
+        }
+        let before = match (&*self.0.doing.lock(), running) {
+            (Some(goal), true) => format!("is working on \"{goal}\""),
+            (_, false) if open => self.0.memory.lock().last().map_or(String::new(), |(goal, end)| match end.strip_prefix("question: ") {
+                Some(q) => format!("asked \"{q}\""),
+                None => format!("finished \"{goal}\""),
+            }),
+            _ => String::new(),
         };
-        self.0.open_until.lock().take();
-        self.0.spoken.store(true, SeqCst);
-        self.emit(Event::Heard { text: told.clone() });
-        self.submit(&told);
+        let Ok(m) = self.config().model() else { return open };
+        crate::voice::meant(&m, text, &before).await.unwrap_or(open)
     }
+
+    /// Acts on a sentence if it was meant for SkyShot. `open`: it needn't start with the name.
+    /// False when the speaker went on, and what they said so far waits for the rest.
+    async fn said(&self, id: u64, text: &str, open: bool) -> bool {
+        let (text, open) = self.0.talk.lock().join(text, open);
+        if text.is_empty() && !open {
+            return true;
+        }
+        let urgent = self.running() && matches!(reflex::intent(&text), Some(Intent::Stop | Intent::Pause));
+        if !urgent && self.0.talk.lock().keep(id, &text, open) {
+            return false;
+        }
+        let verdict = self.decide(&text, open).await;
+        if !urgent && self.0.talk.lock().keep(id, &text, open) {
+            return false;
+        }
+        match verdict {
+            Said::Name => self.open_ears(),
+            Said::Unclear => self.emit(Event::Heard { text: String::new() }),
+            Said::Task(told) => {
+                self.0.open_until.lock().take();
+                self.0.spoken.store(true, SeqCst);
+                self.emit(Event::Heard { text: told.text.clone() });
+                self.take(&told.text, told.sure);
+            }
+            Said::Other => {
+                // Without a word about it, this looks like a microphone that doesn't work. An
+                // approval that waits for the name has to say so every time.
+                let approval = self.0.approval.lock().is_some();
+                let due = self.0.hinted.lock().is_none_or(|t| t.elapsed() > HINT_AGAIN);
+                if approval || !self.running() && due {
+                    *self.0.hinted.lock() = Some(Instant::now());
+                    self.emit(Event::Unnamed { name_only: self.config().name_only });
+                }
+            }
+            Said::Nothing => {}
+        }
+        true
+    }
+
+    async fn decide(&self, text: &str, open: bool) -> Said {
+        let noise = crate::voice::is_noise(text);
+        let name_only = self.config().name_only;
+        match crate::voice::addressed(text) {
+            Some(rest) if rest.is_empty() => return Said::Name,
+            Some(rest) => return Said::Task(Told { text: rest, sure: true }),
+            None if noise => return if open { Said::Unclear } else { Said::Nothing },
+            None => {}
+        }
+        // Stopping is always safe, so it needs no name.
+        let stops = self.running() && matches!(reflex::intent(text), Some(Intent::Stop | Intent::Pause));
+        if stops || (if name_only { open } else { self.meant(text, open).await }) {
+            return Said::Task(Told { text: text.trim().to_string(), sure: false });
+        }
+        Said::Other
+    }
+}
+
+enum Said {
+    /// Only the name.
+    Name,
+    Task(Told),
+    /// Something meant for others.
+    Other,
+    /// Sounds, but no words, when words were expected.
+    Unclear,
+    Nothing,
+}
+
+/// The words in a recording, from the first speech service that answers.
+async fn transcript(c: Config, wav: Vec<u8>) -> anyhow::Result<String> {
+    let mut first = None;
+    for m in &c.speech()? {
+        match provider::transcribe(m, wav.clone()).await {
+            Ok(t) => return Ok(t),
+            // If every service fails, the first one's reason is the useful one.
+            Err(e) => first = first.or(Some(e)),
+        }
+    }
+    Err(first.unwrap_or_else(|| anyhow::anyhow!("No speech service answered")))
+}
+
+/// People pause for breath. A sentence that goes on soon after it seemed to end is one sentence,
+/// so nothing is done about the first part until the rest is in. Costs no time otherwise: the
+/// wait is over before the words have been worked out.
+#[derive(Default)]
+struct Talk {
+    /// The last sentence that ended, counted from 1.
+    last: u64,
+    at: Option<Instant>,
+    /// Sentences up to this one were gone on from.
+    more: u64,
+    part: String,
+    open: bool,
+}
+
+/// On top of the quiet that ends a sentence.
+const BREATH: Duration = Duration::from_millis(700);
+
+impl Talk {
+    fn starts(&mut self) {
+        if self.at.is_some_and(|t| t.elapsed() < BREATH) {
+            self.more = self.last;
+        }
+    }
+
+    fn ended(&mut self) -> u64 {
+        self.last += 1;
+        self.at = Some(Instant::now());
+        self.last
+    }
+
+    /// Puts the parts kept so far in front.
+    fn join(&mut self, text: &str, open: bool) -> (String, bool) {
+        let part = std::mem::take(&mut self.part);
+        let (mut part, text) = (part.trim(), text.trim());
+        // The full stop was a guess. "Open YouTube. and search" is one sentence.
+        if text.starts_with(char::is_lowercase) {
+            part = part.trim_end_matches('.');
+        }
+        let text = format!("{part} {text}").trim().to_string();
+        (text, std::mem::take(&mut self.open) || open)
+    }
+
+    /// Keeps the text for later if the speaker went on after sentence `id`.
+    fn keep(&mut self, id: u64, text: &str, open: bool) -> bool {
+        if id > self.more {
+            return false;
+        }
+        (self.part, self.open) = (text.to_string(), open);
+        true
+    }
+}
+
+/// The only thing an approval takes without the name: a no, in some form. A yes from the
+/// television must not send an email.
+fn refuses(text: &str) -> bool {
+    match reflex::intent(text) {
+        Some(i) => matches!(i, Intent::Stop | Intent::Pause | Intent::No),
+        None => text.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).is_some_and(|w| w.eq_ignore_ascii_case("no")),
+    }
+}
+
+/// Something the user said or typed, and whether it was surely them.
+struct Told {
+    text: String,
+    sure: bool,
 }
 
 /// The window being worked in, which is never SkyShot's own.
@@ -1558,6 +1747,33 @@ Example, for "wake me at 7" with a clock app in front, where 4 is Button "Add al
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_breath_does_not_split_a_sentence() {
+        let mut t = Talk::default();
+        t.starts();
+        let one = t.ended();
+        assert!(!t.keep(one, "open YouTube", false), "nobody went on");
+        t.starts();
+        assert!(t.keep(one, "open YouTube.", true));
+        let two = t.ended();
+        assert_eq!(t.join("and search for jazz", false), ("open YouTube and search for jazz".into(), true));
+        assert!(!t.keep(two, "", false));
+        assert_eq!(t.join("stop", false), ("stop".into(), false), "said once, used once");
+        t.at = Instant::now().checked_sub(BREATH * 2);
+        t.starts();
+        assert!(!t.keep(two, "stop", false), "that was a new sentence");
+    }
+
+    #[test]
+    fn an_approval_takes_only_a_no_without_the_name() {
+        for t in ["No.", "No, the other one", "Stop!", "wait", "don't"] {
+            assert!(refuses(t), "{t}");
+        }
+        for t in ["Yes.", "yes, send it", "go ahead", "do it", "Now it's raining", "continue", ""] {
+            assert!(!refuses(t), "{t}");
+        }
+    }
 
     #[test]
     fn tells_the_model_what_is_already_done() {

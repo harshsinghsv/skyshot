@@ -128,7 +128,7 @@ export default function App() {
             setHeard(e.text);
             break;
           case "unnamed":
-            setToast("I heard you. Start with “SkyShot” and I’ll do it.");
+            setToast(e.name_only ? "I heard you. Start with “SkyShot” and I’ll do it." : "That didn’t sound like it was for me. If it was, start with “SkyShot”.");
             break;
           case "error":
             setToast(e.message);
@@ -267,7 +267,7 @@ export default function App() {
   if (mode === "ask") {
     content = (
       <div className="ask-in" role="alertdialog" aria-label="Approval needed" data-tauri-drag-region>
-        <p>{ask}</p>
+        <p>{ask}{micOn && !snap.config.name_only && <small>Click, or say “SkyShot, yes”</small>}</p>
         <div>
           <button className="btn" onClick={() => api.approve(false)}>Don't</button>
           <button className="btn primary" onClick={() => api.approve(true)}>Allow</button>
