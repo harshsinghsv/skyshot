@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## [2.0.1] - 2026-12-27
 
 - On Windows, SkyShot reads the part of a web page you'd have to scroll to, and scrolls to a button or field there by itself. Very long pages are still read as it scrolls. The text it reads there goes to your model provider like the rest of the screen.
 - What it read on another page is kept whole, including lines that repeat. Before, two jobs that both said "Full-time" became one.
 - A date field shows up as one field, so the model types the date instead of opening the calendar.
+
+### Good to know
+- Reading past what's in view works on Windows only for now. It was tested on real pages in Chrome, but not yet on full tasks with an AI model.
+- On 2.0.0, press **Update** in SkyShot to get this version. From anything older, download it once by hand.
 
 ## [2.0.0] - 2026-12-27
 
