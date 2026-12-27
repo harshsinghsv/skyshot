@@ -142,6 +142,11 @@ impl Backend {
         Some((r, window.is_some_and(|w| w.w > 0 && !w.contains(x, y))))
     }
 
+    /// Asks the app to scroll it into view.
+    pub fn reveal(&self, el: &Cf) -> bool {
+        unsafe { AXUIElementPerformAction(el.0, Cf::str("AXScrollToVisible").0) == 0 }
+    }
+
     pub fn at(&self, x: i32, y: i32) -> Option<El> {
         let mut out: Ref = std::ptr::null();
         let r = unsafe { AXUIElementCopyElementAtPosition(self.system.0, x as f32, y as f32, &mut out) };
@@ -185,6 +190,7 @@ fn describe(n: &Node, kind: &str) -> El {
         focused: n.focused,
         enabled: n.enabled,
         password: n.subrole == "AXSecureTextField",
+        away: 0,
     }
 }
 

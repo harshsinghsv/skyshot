@@ -178,7 +178,7 @@ flowchart LR
 
 The interface is React; everything else is one Rust process, with no background server and no open port.
 
-- **Seeing.** The system's accessibility service gives a numbered list of controls, so the model says "click 12" instead of guessing coordinates. A screenshot goes along only when that list isn't enough: the app reports little, something didn't work, or the model asks to look.
+- **Seeing.** The system's accessibility service gives a numbered list of controls, so the model says "click 12" instead of guessing coordinates. A screenshot goes along only when that list isn't enough: the app reports little, something didn't work, or the model asks to look. On Windows the list also has what's further up and down a web page, so that text goes to your model provider too.
 - **Acting.** The model streams plain JSON lines, parsed as they arrive. No tool-calling support is needed, which is why nearly any model works.
 - **Planning ahead.** The model can name a button that isn't on screen yet, and SkyShot waits for it. So a task that crosses several screens can take one reply instead of one per screen.
 - **Finishing.** SkyShot doesn't take the model's word for it. If an action failed, or the screen never changed, "done" is refused and the model has to look again.

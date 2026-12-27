@@ -84,6 +84,12 @@ impl Backend {
         })
     }
 
+    /// Asks the app to scroll it into view.
+    pub fn reveal(&self, n: &Node) -> bool {
+        const ANYWHERE: u32 = 6;
+        self.run(300, self.bus.ask::<bool>(n, COMPONENT, "ScrollTo", &(ANYWHERE,))).unwrap_or(false)
+    }
+
     pub fn at(&self, x: i32, y: i32) -> Option<El> {
         let w = win::foreground().filter(|w| w.rect.contains(x, y))?;
         self.run(230, async {
@@ -285,6 +291,7 @@ fn describe(f: &Facts, kind: &str, shift: (i32, i32)) -> El {
         focused: f.is(FOCUSED),
         enabled: f.is(SENSITIVE),
         password: f.role == 40,
+        away: 0,
     }
 }
 

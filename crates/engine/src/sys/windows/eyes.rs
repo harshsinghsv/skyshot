@@ -1,7 +1,9 @@
 //! Windows UI Automation. Every property arrives in one cached cross-process query
 //! instead of a call per property.
 
-use uiautomation::patterns::{UIPatternType, UIValuePattern};
+use std::time::{Duration, Instant};
+
+use uiautomation::patterns::{UIPatternType, UIScrollItemPattern, UIValuePattern};
 use uiautomation::types::{ControlType, Handle, Point, TreeScope, UIProperty};
 use uiautomation::variants::Variant;
 use uiautomation::{UIAutomation, UIElement};
@@ -37,6 +39,10 @@ const PROPS: &[UIProperty] = &[
     UIProperty::ValueValue,
 ];
 
+/// Reading past what's in view takes as long as the page is big. Finding what's in view already
+/// tells how big that is, so beyond this the rest is left for scrolling.
+const SMALL_ENOUGH: Duration = Duration::from_millis(70);
+
 pub struct Backend(UIAutomation);
 
 impl Backend {
@@ -51,6 +57,11 @@ impl Backend {
     /// Where the control is now, and whether it's scrolled out of view.
     pub fn place(&self, u: &UIElement) -> Option<(Rect, bool)> {
         Some((rect(&u.get_bounding_rectangle().ok()?), u.is_offscreen().unwrap_or(false)))
+    }
+
+    /// Asks the app to scroll it into view.
+    pub fn reveal(&self, u: &UIElement) -> bool {
+        u.get_pattern::<UIScrollItemPattern>().and_then(|p| p.scroll_into_view()).is_ok()
     }
 
     pub fn at(&self, x: i32, y: i32) -> Option<El> {
@@ -101,30 +112,44 @@ fn snapshot(uia: &UIAutomation, roots: &[isize], area: Rect, text: bool, found: 
     if text {
         kinds = uia.create_or_condition(kinds, of_kind(ControlType::Text)?)?;
     }
-    let visible = uia.create_property_condition(UIProperty::IsOffscreen, Variant::from(false), None)?;
-    let cond = uia.create_and_condition(visible, kinds)?;
+    let shown = |off: bool| uia.create_property_condition(UIProperty::IsOffscreen, Variant::from(off), None);
+    let cond = uia.create_and_condition(shown(false)?, kinds.clone())?;
+    let read = |u: &UIElement, r: Rect| El {
+        kind: u.get_cached_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
+        name: u.get_cached_name().unwrap_or_default(),
+        value: u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).unwrap_or_default(),
+        rect: r,
+        focused: u.has_cached_keyboard_focus().unwrap_or(false),
+        enabled: u.is_cached_enabled().unwrap_or(true),
+        password: u.is_cached_password().unwrap_or(false),
+        ..Default::default()
+    };
+    // The page in the window: its biggest document.
+    let mut page: Option<(Rect, UIElement)> = None;
+    let mut quick = true;
 
     for &root in roots {
         let Ok(root) = uia.element_from_handle(Handle::from(root)) else { continue };
+        let t0 = Instant::now();
         let Ok(list) = root.find_all_build_cache(TreeScope::Descendants, &cond, &cache) else { continue };
+        quick &= t0.elapsed() < SMALL_ENOUGH;
         for u in list {
             if found.full() {
                 return Ok(());
             }
             let Ok(r) = u.get_cached_bounding_rectangle() else { continue };
             let Some(r) = rect(&r).intersect(&area) else { continue };
-            let el = El {
-                id: 0,
-                kind: u.get_cached_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
-                name: u.get_cached_name().unwrap_or_default(),
-                value: u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).unwrap_or_default(),
-                rect: r,
-                focused: u.has_cached_keyboard_focus().unwrap_or(false),
-                enabled: u.is_cached_enabled().unwrap_or(true),
-                password: u.is_cached_password().unwrap_or(false),
-            };
-            found.add(el, u);
+            if u.get_cached_control_type().is_ok_and(|k| k == ControlType::Document) && page.as_ref().is_none_or(|(p, _)| r.w * r.h > p.w * p.h) {
+                page = Some((r, u.clone()));
+            }
+            found.add(read(&u, r), u);
         }
+    }
+    if let Some((view, page)) = page.filter(|_| quick && found.everything()) {
+        let rest = uia.create_and_condition(shown(true)?, kinds)?;
+        let list = page.find_all_build_cache(TreeScope::Descendants, &rest, &cache)?;
+        let els = list.into_iter().filter_map(|u| Some((read(&u, rect(&u.get_cached_bounding_rectangle().ok()?)), u)));
+        found.add_away(els.collect(), view);
     }
     Ok(())
 }

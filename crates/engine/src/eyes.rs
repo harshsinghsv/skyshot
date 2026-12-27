@@ -17,6 +17,9 @@ pub const MAX_ELEMENTS: usize = 140;
 /// Controls found by name are numbered from here, clear of the list the model has.
 const FOUND_FROM: u32 = 10_000;
 const MAX_TEXT: usize = 60;
+/// What's on the page but scrolled out of view: this many controls, and this much text.
+const MAX_AWAY: usize = 50;
+const MAX_AWAY_TEXT: usize = 3000;
 
 #[derive(Debug, Clone, Default)]
 pub struct El {
@@ -28,6 +31,8 @@ pub struct El {
     pub focused: bool,
     pub enabled: bool,
     pub password: bool,
+    /// On the page but not in view: -1 is further up, 1 is further down.
+    pub away: i8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +44,7 @@ pub struct Located {
 enum Req {
     Snap { roots: Vec<isize>, area: Rect, text: bool, tx: Sender<Vec<El>> },
     Find { roots: Vec<isize>, area: Rect, want: Want, tx: Sender<Vec<El>> },
+    Reveal { id: u32, tx: Sender<bool> },
     Locate { id: u32, tx: Sender<Option<Located>> },
     At { x: i32, y: i32, tx: Sender<Option<El>> },
     Holds { text: String, tx: Sender<Option<bool>> },
@@ -89,6 +95,9 @@ impl Eyes {
                             }
                             let _ = tx.send(live[first..].iter().map(|(e, _)| e.clone()).collect());
                         }
+                        Req::Reveal { id, tx } => {
+                            let _ = tx.send(live.iter().find(|(e, _)| e.id == id).is_some_and(|(_, node)| eyes.reveal(node)));
+                        }
                         Req::Locate { id, tx } => {
                             let _ = tx.send(live.iter().find(|(e, _)| e.id == id).and_then(|(e, node)| {
                                 let (rect, offscreen) = eyes.place(node)?;
@@ -136,6 +145,11 @@ impl Eyes {
 
     pub fn locate(&self, id: u32) -> Option<Located> {
         self.ask(600, |tx| Req::Locate { id, tx }).flatten()
+    }
+
+    /// Has the app scroll until this control is in view. `false` if it can't.
+    pub fn reveal(&self, id: u32) -> bool {
+        self.ask(600, |tx| Req::Reveal { id, tx }).unwrap_or(false)
     }
 
     pub fn at(&self, x: i32, y: i32) -> Option<El> {
@@ -254,6 +268,44 @@ impl<N> Found<N> {
         self.list.len() - self.texts >= MAX_ELEMENTS
     }
 
+    /// Whether everything that can be seen is wanted, and not just one thing by name.
+    #[allow(dead_code)] // Only Windows reads past what's in view so far
+    pub fn everything(&self) -> bool {
+        self.want.is_none()
+    }
+
+    /// Adds what's on the page above and below `view`, nearest first until there's enough of it,
+    /// listed in the order it came in.
+    #[allow(dead_code)]
+    pub fn add_away(&mut self, page: Vec<(El, N)>, view: Rect) {
+        let end = |r: &Rect| r.y + r.h;
+        let mut near: Vec<(i32, usize, El, N)> = page
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (mut el, node))| {
+                let r = el.rect;
+                el.away = if r.y >= end(&view) { 1 } else if end(&r) <= view.y { -1 } else { return None };
+                // Sideways out of view is a closed drawer or the next slide, not more of the page.
+                let beside = r.x >= view.x + view.w || r.x + r.w <= view.x;
+                (!beside).then(|| (if el.away > 0 { r.y - end(&view) } else { view.y - end(&r) }, i, el, node))
+            })
+            .collect();
+        near.sort_by_key(|(far, i, ..)| (*far, *i));
+        let (mut controls, mut text) = (0, 0);
+        near.retain(|(_, _, el, _)| {
+            let part = matches!(el.kind.as_str(), "Text" | "Spinner");
+            controls += !part as usize;
+            text += if el.kind == "Text" { el.name.len().min(300) } else { 0 };
+            if el.kind == "Text" { text <= MAX_AWAY_TEXT } else { controls <= MAX_AWAY }
+        });
+        near.sort_by_key(|(_, i, ..)| *i);
+        // Their own allowance, so a long page never costs anything that's in view.
+        let mut more = Found::default();
+        near.into_iter().for_each(|(_, _, el, node)| more.add(el, node));
+        let from = self.list.len() as u32;
+        self.list.extend(more.list.into_iter().map(|(el, node)| (El { id: el.id + from, ..el }, node)));
+    }
+
     /// Adds a control if it's worth showing to the model, and numbers it.
     pub fn add(&mut self, mut el: El, node: N) {
         if self.full() || el.rect.w <= 3 || el.rect.h <= 3 {
@@ -340,5 +392,24 @@ mod tests {
         assert!(!f.full());
         (0..300).for_each(|i| f.add(el(0, "Button", &format!("button {i}"), i * 10, 9), ()));
         assert_eq!((f.list.len(), f.texts, f.full()), (200, 60, true));
+    }
+
+    #[test]
+    fn lists_the_rest_of_the_page() {
+        let at = |kind: &str, name: &str, x: i32, y: i32| El { rect: Rect { x, y, w: 50, h: 20 }, ..el(0, kind, name, x, 50) };
+        let view = Rect { x: 0, y: 100, w: 800, h: 500 };
+        let mut f = Found::default();
+        f.add(at("Edit", "City", 10, 200), ());
+        let page = vec![at("Edit", "Name", 10, 20), at("Button", "Partly in view", 10, 590), at("Button", "Next slide", 900, 700), at("Text", "Pets welcome", 10, 650), at("Button", "Book", 10, 700)];
+        f.add_away(page.into_iter().map(|e| (e, ())).collect(), view);
+        let got: Vec<_> = f.list.iter().map(|(e, _)| (e.id, e.name.as_str(), e.away)).collect();
+        assert_eq!(got, [(1, "City", 0), (2, "Name", -1), (3, "Pets welcome", 1), (4, "Book", 1)]);
+        // A long page gives what's nearest, and keeps its order.
+        let mut f = Found::default();
+        f.add_away((0..400).map(|i| (at("Button", &format!("b{i}"), 10, 700 + i * 30), ())).collect(), view);
+        assert_eq!((f.list.len(), f.list[0].0.name.as_str(), f.list[49].0.name.as_str()), (50, "b0", "b49"));
+        let mut f = Found::default();
+        f.add_away((0..400).map(|i| (at("Text", &format!("{i} {}", "word ".repeat(20)), 10, 700 + i * 30), ())).collect(), view);
+        assert!(f.list.len() < 32 && f.list.iter().map(|(e, _)| e.name.len()).sum::<usize>() <= 3000);
     }
 }

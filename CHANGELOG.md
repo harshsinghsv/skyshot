@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, SkyShot reads the part of a web page you'd have to scroll to, and scrolls to a button or field there by itself. Very long pages are still read as it scrolls. The text it reads there goes to your model provider like the rest of the screen.
+- What it read on another page is kept whole, including lines that repeat. Before, two jobs that both said "Full-time" became one.
+- A date field shows up as one field, so the model types the date instead of opening the calendar.
+
 ## [2.0.0] - 2026-12-27
 
 - Background noise no longer sets SkyShot off. It tells voices from fans and typing on your computer, and acts only when you start with its name: "SkyShot, open my email". You can turn that off in Settings.
