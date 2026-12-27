@@ -113,7 +113,20 @@ Point at the bar to type a change, talk or pause. Drag it anywhere you like. The
 
 Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use a model at all.
 
-**Voice.** Click the microphone and talk. After that, start with its name: "SkyShot, open my email". Other people talking in the room are ignored. Somewhere quiet, you can turn off **Only listen for "SkyShot"** in Settings and just talk.
+### Talk to it
+
+Click the sound wave to turn on the microphone, then say its name and what you need. After that, you can just keep talking:
+
+| When | What to say |
+| --- | --- |
+| To start | "SkyShot, open my email" |
+| In the 30 seconds after a spoken task | "Open the one from Maya" |
+| While it works | "SkyShot, no, the older one" |
+| To stop or pause it | "Stop" or "wait". These never need the name |
+
+The 30 seconds start again after every spoken task, when you turn on the microphone, and when SkyShot asks you something. During that time it takes anything it hears as meant for it, so someone talking next to you can set it off. The rest of the time it ignores speech that doesn't start with its name, and tells you if it heard you without it.
+
+Somewhere quiet, you can turn off **Only listen for "SkyShot"** in Settings and never say the name.
 
 A small neural network on your computer tells voices from noise, and only voices are sent on, including those of people nearby, to find out whether they said "SkyShot". Turning it into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same.
 
@@ -195,7 +208,7 @@ The interface is React; everything else is one Rust process, with no background 
 
 ## Status
 
-SkyShot is new. The engine is covered by unit tests and an end-to-end test that uses the real mouse and keyboard with a scripted model. Not yet tested: live runs against each provider, voice with a real microphone, and multi-monitor setups. If something breaks, please [open an issue](https://github.com/harshsinghsv/skyshot/issues) with the provider and model you used.
+SkyShot is new. The engine is covered by unit tests and an end-to-end test that uses the real mouse and keyboard with a scripted model. Not yet tested: live runs against each provider and multi-monitor setups. Voice has only had a short try with a real microphone, on Windows. If something breaks, please [open an issue](https://github.com/harshsinghsv/skyshot/issues) with the provider and model you used.
 
 Windows is the most tested system. macOS and Linux support is newer. On Linux, how well SkyShot reads an app depends on the app: GTK and Qt apps are usually fine, while Chrome and Electron apps may need to be started with `--force-renderer-accessibility`.
 

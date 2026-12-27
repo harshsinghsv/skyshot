@@ -17,7 +17,7 @@
 <link rel="apple-touch-icon" href="icon.png?2">
 <link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="meadow.jpg" as="image">
-<link rel="stylesheet" href="site.css?5">
+<link rel="stylesheet" href="site.css?6">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -36,6 +36,7 @@
   <nav class="wrap" aria-label="Main">
     <a class="logo" href="#home"><svg viewBox="0 0 29 28" aria-hidden="true" shape-rendering="crispEdges"><g fill="#111315"><path d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/><path d="M1 5h3v1h2v2H3V7H1zM7 0h2v2h1v2H8V3H7zm8 1h2v2h-1v2h-2V3h1zM2 12h2v-1h3v2H5v1H2z"/></g><path fill="white" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/><path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/></svg>SkyShot</a>
     <a class="opt" href="#demo">Demo</a>
+    <a class="opt" href="#voice">Voice</a>
     <a class="opt" href="#speed">Speed</a>
     <a class="opt" href="#models">Models</a>
     <a class="opt" href="#safety">Safety</a>
@@ -131,6 +132,28 @@
   <p class="caption"><span class="mouse">Move your mouse over the page to take over. SkyShot resumes when you stop.</span><span class="touch">Tap a flight to pick it yourself. Nothing is really booked.</span></p>
 </section>
 <div class="features wrap">
+  <section class="feature" id="voice">
+    <div class="story">
+      <h2>Just say<br> its name.</h2>
+      <p>Turn on the microphone and say “SkyShot,” then what you need. For 30 seconds after each spoken task, keep talking without the name.</p>
+      <p>When other people are talking, SkyShot waits to hear its name. Somewhere quiet, you can turn that off.</p>
+      <details>
+        <summary>What does it do with my voice?</summary>
+        <p>SkyShot listens only while the microphone is on. A small neural network on your computer filters out sounds like fans and typing. Speech it picks up, including from people nearby, goes to the speech service you choose to be turned into text and checked for “SkyShot.”</p>
+      </details>
+    </div>
+    <div class="painting hill">
+      <div class="picker glass" id="talk" role="group" aria-label="Things to say to SkyShot">
+        <div class="choices">
+          <button aria-pressed="true" data-say="start">Start</button>
+          <button aria-pressed="false" data-say="next">Keep going</button>
+          <button aria-pressed="false" data-say="stop">Stop</button>
+        </div>
+        <p aria-live="polite"><b id="say-line">“SkyShot, open my email.”</b><span id="say-info">Its name tells SkyShot you mean it.</span></p>
+      </div>
+    </div>
+  </section>
+
   <section class="feature" id="speed">
     <div class="story">
       <h2>Already <br>on the move.</h2>
@@ -218,7 +241,7 @@
 <footer>
   <div class="wrap">
     <p class="sign">Say it.<br>It’s done.</p>
-    <nav aria-label="On this page"><h3>Explore</h3><a href="#demo">Demo</a><a href="#speed">Speed</a><a href="#models">Models</a><a href="#safety">Safety</a></nav>
+    <nav aria-label="On this page"><h3>Explore</h3><a href="#demo">Demo</a><a href="#voice">Voice</a><a href="#speed">Speed</a><a href="#models">Models</a><a href="#safety">Safety</a></nav>
     <nav aria-label="Downloads"><h3>Download</h3><a href="#start">Windows</a><a href="#start">macOS</a><a href="#start">Linux</a><a href="https://github.com/harshsinghsv/skyshot/releases" target="_blank" rel="noopener">All versions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/harshsinghsv/skyshot" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/harshsinghsv/skyshot#readme" target="_blank" rel="noopener">Read the docs</a><a href="https://github.com/harshsinghsv/skyshot/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a href="https://github.com/harshsinghsv/skyshot/issues" target="_blank" rel="noopener">Report a bug</a></nav>
   </div>
@@ -425,13 +448,20 @@ const sources = {
   local: "Run Ollama or LM Studio to keep screenshot processing on your computer.",
   custom: "Enter your server address and choose an OpenAI-compatible model."
 };
-const choices = document.querySelectorAll("[data-source]");
-for (const button of choices) {
-  button.onclick = () => {
-    for (const other of choices) other.setAttribute("aria-pressed", other === button);
-    $("source-info").textContent = sources[button.dataset.source];
+const lines = {
+  start: ["“SkyShot, open my email.”", "Its name tells SkyShot you mean it."],
+  next: ["“Open the one from Maya.”", "For 30 seconds after a task, skip the name."],
+  stop: ["“Stop.”", "While it’s working, this never needs the name."]
+};
+const pick = (group, show) => {
+  const all = document.querySelectorAll(group);
+  for (const button of all) button.onclick = () => {
+    for (const other of all) other.setAttribute("aria-pressed", other === button);
+    show(button.dataset);
   };
-}
+};
+pick("[data-source]", (d) => { $("source-info").textContent = sources[d.source]; });
+pick("[data-say]", (d) => { [$("say-line").textContent, $("say-info").textContent] = lines[d.say]; });
 function previewMail(message) {
   $("mail").dataset.mood = message ? "good" : "wait";
   $("mail-label").textContent = message || "Send this email?";
