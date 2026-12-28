@@ -713,7 +713,9 @@ impl Engine {
                     match flow {
                         Flow::Next => {}
                         Flow::Relook => {
-                            failed |= !self.0.gate.stopped() && self.0.gate.epoch() == run.epoch;
+                            // Not having won yet is no trouble. A move that did nothing is caught below.
+                            let playing = touched && matches!(a, Action::Expect { .. }) && plays(&run.said);
+                            failed |= !playing && !self.0.gate.stopped() && self.0.gate.epoch() == run.epoch;
                             break 'reply;
                         }
                         Flow::End(s, m) => {
@@ -1250,6 +1252,8 @@ impl Engine {
             return (why, Flow::Relook);
         }
         run.held = None;
+        // It was asked again and again and never said what it checked, so the user decides.
+        let verdict = if again && serious && !run.thought { safety::check(a, target.as_ref(), here.as_ref(), "") } else { verdict };
         let grant = match &verdict {
             Verdict::Ask(q) => Some((here.as_ref().map(|w| w.hwnd), q.clone())),
             _ => None,
@@ -1335,7 +1339,7 @@ impl Engine {
                     }
                     let rows = rows_like(&run.view.els, e);
                     // Any other button may belong to the page of the row, but not one that puts it away.
-                    if !rows.is_empty() {
+                    if !rows.is_empty() || is_row(&run.links, k, &name) {
                         run.open = Some(name.clone());
                     } else if puts_away(&name) || name.to_lowercase().starts_with("back") {
                         run.open = None;
@@ -2171,7 +2175,7 @@ fn answered(answers: &[(String, String)]) -> String {
 }
 
 /// Whether something that was held back may go ahead. A new look alone isn't a check: a reply that
-/// broke off gets one too. A model that never says what it checked is let through in the end.
+/// broke off gets one too. For a model that never says what it checked, the user is asked in the end.
 fn has_checked(thought: bool, fresh: bool, sent_back: u32) -> bool {
     thought || fresh && sent_back >= 3
 }
@@ -2262,6 +2266,12 @@ fn rows_like(els: &[El], id: Option<u32>) -> Vec<String> {
     };
     let rows: Vec<String> = els.iter().filter(line_up).map(|e| e.name.clone()).filter(|n| n.chars().count() >= 12 && n.contains(' ')).collect();
     if rows.len() >= 3 && rows.contains(&me.name) { rows } else { Vec::new() }
+}
+
+/// Whether this is a row of a list seen before. Many pages draw the list anew on the way back to
+/// it, so its rows have other numbers than the ones the model was shown.
+fn is_row(rows: &[(String, bool)], kind: &str, name: &str) -> bool {
+    matches!(kind, "Button" | "ListItem") && rows.iter().any(|(n, _)| n == name)
 }
 
 /// Links next to ones it opened that it never did. Models tell of pages they haven't read.
@@ -2537,6 +2547,7 @@ How to work:
 - In a drop-down list (ComboBox), type the text of the option you want, with enter.
 - For anything on the list, use its number. A number always means the same control, so one that isn't on the latest list isn't on the screen. For a screen that comes up on the way, use the names it is sure to have. No waiting is needed in between.
 - Before you choose between things, add numbers up or make a move in a game, think. For a choice, go through every option and check each condition you were given, also the ones in a CV or a note; one that breaks any of them is out. Read all the options before you choose. For a game, say what the board looks like row by row, then check in this order: can you win now, can the other side win with its next move and where must you block it, and only then what helps you most. Everything else needs no thinking.
+- Win a game by playing it. Never look for the answer in the page's source or developer tools.
 - In a game, make one move, or a few when nothing can change in between, then stop writing: you'll be shown the board again. Keep playing until the game or the task is over.
 - To read several pages, open their links one after another in one reply, then look. SkyShot gives you the text of every one. Never write about a page you haven't read.
 - Stop writing only when you can't know what comes next, such as which search result fits. You'll be shown the screen.
@@ -2775,6 +2786,17 @@ mod tests {
         note_answer(&mut all, &click, &el("RadioButton", "1 month", false));
         note_answer(&mut all, &click, &el("Button", "Continue", false));
         assert!(answered(&all).contains(r#"earlier pages: "Full name": "Lena Marsh"; picked "1 month". Compare"#));
+    }
+
+    #[test]
+    fn knows_a_row_that_was_drawn_anew() {
+        let el = |id: u32, name: &str| El { id, kind: "Button".into(), name: name.into(), rect: Rect { x: 0, y: id as i32 * 80, w: 300, h: 40 }, ..Default::default() };
+        let inbox = [el(1, "Dana Ruiz: Lunch on Thursday?"), el(2, "Gadget Weekly: 50 deals"), el(3, "Omar Haddad: Contract signed")];
+        let rows: Vec<(String, bool)> = rows_like(&inbox, Some(2)).into_iter().map(|n| (n, false)).collect();
+        assert_eq!(rows.len(), 3);
+        // Back on the list, Dana's message has a new number.
+        assert!(rows_like(&inbox, Some(24)).is_empty() && is_row(&rows, "Button", "Dana Ruiz: Lunch on Thursday?"));
+        assert!(!is_row(&rows, "Button", "Archive") && !is_row(&rows, "Text", "Gadget Weekly: 50 deals"));
     }
 
     #[test]
