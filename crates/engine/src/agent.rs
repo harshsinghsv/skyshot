@@ -667,7 +667,7 @@ impl Engine {
                             }
                         }
                         // It named the ones to put away, so it can be held to that.
-                        let left: Vec<&str> = run.links.iter().map(|(n, _)| n.as_str()).filter(|n| !run.put_away.is_empty() && verdict_on(&run.thoughts, n) == Some(true) && !run.put_away.iter().any(|p| p == n)).collect();
+                        let left: Vec<&str> = run.links.iter().map(|(n, _)| n.as_str()).filter(|n| !run.put_away.is_empty() && verdict_on(&run.links, &run.thoughts, n) == Some(true) && !run.put_away.iter().any(|p| p == n)).collect();
                         if !left.is_empty() && reminders < 2 {
                             reminders += 1;
                             run.recap = true;
@@ -2281,18 +2281,23 @@ fn ledger(links: &[(String, bool)], away: &[String]) -> String {
     format!(" For the record, you put away {} and nothing else. Still there: {}.", quoted(away.iter().map(String::as_str)), quoted(rest))
 }
 
-/// Whether it last said yes or no about this item: "Gadget Weekly: yes, Priya Nair: no".
-fn verdict_on(thoughts: &str, item: &str) -> Option<bool> {
-    let title = item.split(": ").next().unwrap_or(item).to_lowercase();
+/// Whether it last said yes or no about this item: "Gadget Weekly: yes, Priya Nair: no". Only
+/// those two words count. "Gadget Weekly and a note, which isn't a newsletter" is no answer.
+fn verdict_on(links: &[(String, bool)], thoughts: &str, item: &str) -> Option<bool> {
+    let title = |n: &str| n.split(": ").next().unwrap_or(n).to_lowercase();
+    let me = title(item);
+    let others: Vec<String> = links.iter().map(|(n, _)| title(n)).filter(|t| *t != me && !t.is_empty()).collect();
     let mut said = None;
     let mut rest = thoughts;
-    while let Some(i) = rest.find(&title) {
-        rest = &rest[i + title.len()..];
-        // A few words on, but not as far as the next item.
-        let words = rest.split(['\n', ';', '.']).next().unwrap_or_default().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(12);
+    while let Some(i) = rest.find(&me) {
+        rest = &rest[i + me.len()..];
+        // What comes after the next name is about that one.
+        let mine = rest.split(['\n', ';', '.']).next().unwrap_or_default();
+        let mine = &mine[..others.iter().filter_map(|o| mine.find(o.as_str())).min().unwrap_or(mine.len())];
+        let words = mine.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(12);
         said = words.into_iter().find_map(|w| match w {
             "yes" => Some(true),
-            "no" | "not" => Some(false),
+            "no" => Some(false),
             _ => None,
         }).or(said);
     }
@@ -2308,14 +2313,16 @@ enum Leave {
 /// Whether the open item may be archived, deleted and so on. Only a yes by name counts. Asking
 /// over and over doesn't.
 fn may_put_away(links: &[(String, bool)], thoughts: &str, item: &str, asked: usize) -> Leave {
-    let yes: Vec<&str> = links.iter().map(|(n, _)| n.as_str()).filter(|n| verdict_on(thoughts, n) == Some(true)).collect();
-    match verdict_on(thoughts, item) {
+    let yes: Vec<&str> = links.iter().map(|(n, _)| n.as_str()).filter(|n| verdict_on(links, thoughts, n) == Some(true)).collect();
+    // It may have been wrong the first time, or been misread.
+    let mend = format!(" If the task does mean this one, write a think line with exactly \"{}: yes\" first, and then do it.", item.split(": ").next().unwrap_or(item));
+    match verdict_on(links, thoughts, item) {
         Some(true) => Leave::Go,
         said if !yes.is_empty() => {
             let not = if said.is_some() { "You said no to this one yourself." } else { "You said yes to others, but not to this one." };
-            Leave::No(format!("{not} Leave it alone. Go back to the list and open one of those you said yes to: {}.", quoted(yes.into_iter())))
+            Leave::No(format!("{not} Leave it alone. Go back to the list and open one of those you said yes to: {}.{mend}", quoted(yes.into_iter())))
         }
-        Some(false) => Leave::No("You said no to this one yourself. Leave it alone and go back to the list.".into()),
+        Some(false) => Leave::No(format!("You said no to this one yourself. Leave it alone and go back to the list.{mend}")),
         None if asked < 2 => Leave::No(format!(
             "You haven't said that the task means this one. Which of these does the task mean? Answer in one think line, with the name and then yes or no for each: {}. Then do it only for the ones that are a yes, and go back from the others.",
             rows_seen(links)
@@ -2707,9 +2714,14 @@ mod tests {
     #[test]
     fn holds_it_to_its_own_yes_and_no() {
         let t = "gadget weekly: 50 deals yes, priya nair: thursday schedule no, travel times yes.\ndana ruiz is the one to answer";
-        let of = |n: &str| verdict_on(t, n);
+        let rows = ["Gadget Weekly: 50 deals", "Priya Nair: Thursday schedule", "Travel Times: Newsletter", "Dana Ruiz: Lunch?", "Omar"].map(|n| (n.to_string(), true));
+        let of = |n: &str| verdict_on(&rows, t, n);
         assert_eq!([of("Gadget Weekly: 50 deals"), of("Priya Nair: Thursday schedule"), of("Travel Times: Newsletter"), of("Dana Ruiz: Lunch?"), of("Omar")], [Some(true), Some(false), Some(true), None, None]);
-        assert_eq!(verdict_on(&format!("{t}\npriya nair yes after all"), "Priya Nair: x"), Some(true));
+        assert_eq!(verdict_on(&rows, &format!("{t}\npriya nair yes after all"), "Priya Nair: x"), Some(true));
+        // A model wrote this, and its newsletters counted as a no ever after.
+        let prose = "archive every newsletter: gadget weekly, travel times. priya's item and dana's email are not newsletters. the others are gadget weekly, travel times or an item from priya nair, no newsletter";
+        assert_eq!([verdict_on(&rows, prose, "Travel Times: Newsletter"), verdict_on(&rows, prose, "Gadget Weekly: 50 deals")], [None, None]);
+        assert_eq!(verdict_on(&rows, &format!("travel times: no\n{prose}\ntravel times: yes"), "Travel Times: Newsletter"), Some(true));
     }
 
     #[test]
