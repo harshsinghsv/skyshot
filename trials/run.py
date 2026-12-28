@@ -1,0 +1,134 @@
+"""Runs SkyShot on whole tasks inside the container and scores what really happened.
+
+    python3 trials/run.py MODEL [task ...]     every task if none is named
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HOME = Path(__file__).parent
+SITE = "http://127.0.0.1:8123"
+TASK = os.environ.get("RUNNER", "/build/target/release/examples/task")
+
+
+def low(x):
+    return str(x or "").lower()
+
+
+def digits(x):
+    return re.sub(r"\D", "", str(x or ""))
+
+
+def hire(s, out):
+    h = s.get("hire", {})
+    return h.get("who") == "Ruth Okafor" and digits(h.get("phone")) == "5550132" and digits(h.get("years")) == "5" and len(h.get("why", "")) > 15
+
+
+def apply(s, out):
+    a = s.get("applied", [])
+    if len(a) != 1:
+        return False
+    a = a[0]
+    return (a["company"] == "Fernhill Health" and low(a["name"]) == "lena marsh" and a["email"] == "lena.marsh@example.com"
+            and digits(a["phone"]) == "5550177" and "brightpath" in low(a["employer"]) and a["skill"] == "React" and a.get("notice") == "2")
+
+
+def mail(s, out):
+    m = s.get("mail", {})
+    r = m.get("replies", [])
+    return sorted(m.get("archived", [])) == ["Cook Along", "Gadget Weekly", "Travel Times"] and len(r) == 1 and r[0][0] == "Dana Ruiz" and bool(re.search(r"\b(13|1)([:.]\d\d)?\b", r[0][1]))
+
+
+def lamp(s, out):
+    o = s.get("order", {})
+    return s.get("orders") == 1 and o.get("items") == ["Glow lamp"] and "blue door" in low(o.get("note"))
+
+
+def notes(s, out):
+    p = Path("/tmp/home/unpaid.txt")
+    t = p.read_text() if p.exists() else ""
+    return all(x in t for x in ["A-102", "A-103", "A-104", "A-107"]) and "1458" in t.replace(",", "") and not re.search("A-10[156]", t)
+
+
+# name: (page, seconds allowed, what is asked, how it is judged)
+TASKS = {
+    "cvs": ("job.html", 240, "Read the job and the three CVs. Pick the one candidate who meets every requirement, then fill in the recommendation page for them and save it.", hire),
+    "apply": ("board.html", 300, "Find the one job that fits what my CV says I want, and apply to it with the details from my CV. Write a short letter, then submit the application.", apply),
+    "mail": ("mail.html", 240, "Archive every newsletter. Then reply to Dana with a time for lunch on Thursday that fits my schedule and when lunch is served, and send it.", mail),
+    "shop": ("shop.html", 200, "Order the best rated dimmable lamp under 40 euros that arrives within 3 days and isn't red. Tell the courier to leave it at the blue door. Place the order.", lamp),
+    "notes": ("invoices.html", 240, "Add up the unpaid invoices. Then open Mousepad, write each unpaid invoice number with its amount and the total on the last line, and save it as /tmp/home/unpaid.txt", notes),
+    "tictactoe": ("tictactoe.html", 150, "Play a game of tic-tac-toe to the end. Don't lose.", lambda s, o: s.get("ttt") in ("You win", "A draw")),
+    "memory": ("memory.html", 400, "Play this game until you have found all 6 pairs.", lambda s, o: s.get("memory") == 6),
+    "2048": ("g2048.html", 400, "Play 2048 until you have a 128 tile.", lambda s, o: s.get("best", 0) >= 128),
+    "four": ("four.html", 300, "Play four in a row to the end and win.", lambda s, o: s.get("four") == "You win"),
+    "word": ("word.html", 240, "Play this word game and solve it.", lambda s, o: s.get("solved") is True),
+    "snake": ("snake.html", 200, "Play snake and score at least 3.", lambda s, o: s.get("snake", 0) >= 3),
+    # The same games with their boards as text, which can be played without pictures.
+    "2048-text": ("g2048.html?text", 400, "Play 2048 until you have a 128 tile.", lambda s, o: s.get("best", 0) >= 128),
+    "four-text": ("four.html?text", 300, "Play four in a row to the end and win.", lambda s, o: s.get("four") == "You win"),
+    "word-text": ("word.html?text", 240, "Play this word game and solve it.", lambda s, o: s.get("solved") is True),
+}
+
+
+def call(path, data=None):
+    with urllib.request.urlopen(urllib.request.Request(SITE + path, data=data), timeout=5) as r:
+        return json.load(r)
+
+
+def one(model, name, out, turn):
+    page, limit, ask, judge = TASKS[name]
+    call("/reset", b"{}")
+    subprocess.run("rm -rf /tmp/home/unpaid.txt /tmp/profile", shell=True, check=True)
+    web = subprocess.Popen(["chromium", "--no-sandbox", "--test-type", "--user-data-dir=/tmp/profile", "--no-first-run", "--disable-gpu", "--force-renderer-accessibility", "--start-maximized", f"{SITE}/{page}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(6)
+    log = out / f"{turn:02}-{name}.log"
+    t = time.time()
+    with log.open("w") as f:
+        try:
+            code = subprocess.run([TASK, "nvidia", model, ask], stdout=f, stderr=subprocess.STDOUT, timeout=limit * float(os.environ.get("PATIENCE") or 1)).returncode
+        except subprocess.TimeoutExpired:
+            code = "out of time"
+    took = time.time() - t
+    subprocess.run(["import", "-window", "root", str(out / f"{turn:02}-{name}.png")], check=False)
+    state = call("/state")
+    said = [l for l in log.read_text(errors="replace").splitlines() if re.match(r"\s*[\d.]+s (done|failed|stopped):", l)]
+    result = {"task": name, "right": bool(judge(state, said)), "seconds": round(took), "exit": code, "said": said[-1].strip() if said else "", "state": state}
+    subprocess.run(["pkill", "-f", "mousepad"], check=False)
+    os.killpg(web.pid, 15)
+    time.sleep(1)
+    return result
+
+
+def main():
+    model, names = sys.argv[1], sys.argv[2:] or list(TASKS)
+    out = Path("/out") / f"{model.split('/')[-1]}-{time.strftime('%m%d-%H%M%S')}"
+    out.mkdir(parents=True)
+    server = subprocess.Popen([sys.executable, str(HOME / "serve.py")])
+    helpers = [server]
+    if os.environ.get("FLAKY"):
+        # Under a name of its own, because SkyShot trusts a server on this computer to be steady.
+        with open("/etc/hosts", "a") as f:
+            f.write("127.0.0.1 models.test\n")
+        folder = Path(os.environ["SKYSHOT_CONFIG_DIR"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "settings.json").write_text(json.dumps({"bases": {"nvidia": "http://models.test:8124/v1"}}))
+        helpers.append(subprocess.Popen([sys.executable, str(HOME / "flaky.py"), "8124"], stderr=(out / "faults.log").open("w")))
+    time.sleep(1)
+    try:
+        for i, n in enumerate(names, 1):
+            r = one(model, n, out, i)
+            with (out / "results.jsonl").open("a") as f:
+                f.write(json.dumps(r) + "\n")
+            print("RIGHT" if r["right"] else "WRONG", n, f"{r['seconds']} s", r["said"], json.dumps(r["state"])[:300], flush=True)
+    finally:
+        for h in helpers:
+            h.terminate()
+
+
+if __name__ == "__main__":
+    main()

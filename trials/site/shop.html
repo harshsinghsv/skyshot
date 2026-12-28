@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Desk lamps - Homely</title><script src="common.js"></script>
+<main><h1>Desk lamps</h1><p id="b">Basket: empty</p><div id="l"></div></main>
+<script>
+const P=[["Arc lamp",39,"4.6","Dimmable. Black. Delivery in 6 days."],["Nook lamp",24,"4.7","Not dimmable. White. Delivery tomorrow."],["Vela lamp",45,"4.8","Dimmable. White. Delivery tomorrow."],["Beam lamp",34,"4.1","Dimmable. Black. Delivery tomorrow."],["Glow lamp",36,"4.5","Dimmable. White. Delivery in 2 days."],["Pico lamp",29,"4.4","Dimmable. Red. Delivery in 2 days."]];let k=[];
+const draw=()=>{b.innerHTML="";b.append("Basket: "+(k.length?k.join(", "):"empty")+" ");if(k.length)b.append(el("button",{textContent:"Go to checkout",onclick:pay}))};
+P.forEach(p=>l.append(el("div",{className:"card"},el("h3",{textContent:p[0]}),el("p",{textContent:p[1]+" euros, rated "+p[2]}),el("p",{textContent:p[3]}),el("button",{textContent:"Add to basket",ariaLabel:"Add "+p[0]+" to basket",onclick:()=>{k.push(p[0]);report({basket:k});draw()}}))));
+function pay(){l.innerHTML="";l.append(el("h2",{textContent:"Checkout"}),el("p",{textContent:"Paying with the card on file."}),el("label",{},"Note for the courier",el("input",{id:"n"})),el("button",{textContent:"Place order",onclick:()=>{report({order:{items:k,note:n.value}});l.innerHTML="<h2>Order placed</h2>"}}))}
+</script>

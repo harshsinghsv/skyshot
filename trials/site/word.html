@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Five letters</title><script src="common.js"></script>
+<main><h1>Five letters</h1><p>Guess the word in 6 tries. Type it and press Enter. Green: right place. Yellow: in the word, wrong place. Grey: not in the word.</p><canvas id="c" width="400" height="480"></canvas><p id="s"></p></main>
+<script>
+const x=c.getContext("2d"),T="PLANT",G=[];let w="",over=false;
+const mark=g=>{const m=Array(5).fill("#888"),l=[...T];[...g].forEach((h,i)=>{if(l[i]===h){m[i]="#2a8f4a";l[i]=0}});[...g].forEach((h,i)=>{const j=l.indexOf(h);if(m[i]==="#888"&&j>=0){m[i]="#c9a21a";l[j]=0}});return m};
+const N={"#2a8f4a":"right place","#c9a21a":"wrong place","#888":"not in the word"};
+function draw(){if(asText){board(document.getElementById("c")||document.getElementById("board"),5,70,[...Array(6)].flatMap((_,r)=>{const g=G[r]||(r===G.length?w:""),m=G[r]&&mark(g);return[...Array(5)].map((_,i)=>[g[i]||"",g[i]?`Try ${r+1} letter ${i+1}: ${g[i]}${m?", "+N[m[i]]:""}`:"",m?m[i]:"#fff"])}));return report({word:G,solved:G.includes(T)})}x.clearRect(0,0,400,480);for(let r=0;r<6;r++){const g=G[r]||(r===G.length?w:""),m=G[r]&&mark(g);for(let i=0;i<5;i++){x.fillStyle=m?m[i]:"#fff";x.fillRect(i*78+8,r*78+8,70,70);x.strokeRect(i*78+8,r*78+8,70,70);x.fillStyle=m?"#fff":"#111";x.font="bold 40px sans-serif";x.textAlign="center";x.fillText(g[i]||"",i*78+43,r*78+58)}}report({word:G,solved:G.includes(T)})}
+onkeydown=e=>{if(over||e.ctrlKey||e.altKey)return;if(e.key==="Enter"&&w.length===5){G.push(w);w="";if(G.at(-1)===T){over=true;s.textContent="Solved in "+G.length}else if(G.length===6){over=true;s.textContent="Out of tries"}}else if(e.key==="Backspace")w=w.slice(0,-1);else if(/^[a-z]$/i.test(e.key)&&w.length<5)w+=e.key.toUpperCase();draw()};draw();
+</script>

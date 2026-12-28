@@ -9,6 +9,8 @@ use serde_json::Value;
 #[serde(tag = "a", rename_all = "lowercase")]
 pub enum Action {
     Plan { t: String },
+    /// Working something out before acting on it.
+    Think { t: String },
     Click {
         /// By visible name, for a control that may not be on screen yet.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +60,7 @@ pub enum Action {
     /// Goes on only once this text is on screen.
     Expect { t: String },
     /// Asks for a screenshot.
+    #[serde(alias = "read", alias = "screenshot", alias = "see")]
     Look {},
     Ask { q: String },
     Done {
@@ -75,7 +78,7 @@ impl Action {
     pub fn acts(&self) -> bool {
         !matches!(
             self,
-            Action::Plan { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
+            Action::Plan { .. } | Action::Think { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
         )
     }
 }
@@ -142,7 +145,7 @@ impl StreamParser {
                 continue;
             }
             match c {
-                '"' => self.in_str = true,
+                '"' => self.in_str = bare_name(&self.buf[..self.pos - 1]).is_none(),
                 '{' => self.depth += 1,
                 '}' => {
                     self.depth -= 1;
@@ -160,8 +163,13 @@ impl StreamParser {
 
 fn parse_object(src: &str, out: &mut Vec<Result<Action, String>>) {
     let fixed = fix_backslashes(src);
-    let value: Value = match serde_json::from_str(&fixed) {
+    let value: Value = match serde_json::from_str(&fixed).or_else(|e| serde_json::from_str(&quote_names(&fixed)).map_err(|_| e)) {
         Ok(v) => v,
+        // Quoting the screen inside its own thoughts is no reason to lose what comes after.
+        Err(_) if src.replace(' ', "").starts_with("{\"a\":\"think\"") => {
+            let t = src.splitn(8, '"').nth(7).unwrap_or_default().trim_matches(|c| "\"}: ".contains(c));
+            return out.push(Ok(Action::Think { t: t.into() }));
+        }
         Err(e) => return out.push(Err(format!("invalid JSON ({e})"))),
     };
     // Notes a model writes to itself aren't actions, and aren't mistakes either.
@@ -172,11 +180,55 @@ fn parse_object(src: &str, out: &mut Vec<Result<Action, String>>) {
     // Some models insist on wrapping everything in {"actions": [...]}.
     if let Some(list) = value.get("actions").and_then(Value::as_array) {
         for v in list {
-            out.push(serde_json::from_value(v.clone()).map_err(|e| e.to_string()));
+            out.push(read(v.clone()));
         }
         return;
     }
-    out.push(serde_json::from_value(value).map_err(|e| e.to_string()));
+    out.push(read(value));
+}
+
+/// Where the name starts that `src` ends in, if it never got its first quote: `,e` or `{ clear`.
+fn bare_name(src: &str) -> Option<usize> {
+    let rest = src.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    (rest.len() < src.len() && rest.trim_end().ends_with([',', '{'])).then_some(rest.len())
+}
+
+/// Puts back the quote that small models drop in front of a name: {"t":"hi",e":81}.
+fn quote_names(src: &str) -> String {
+    let (mut out, mut in_str, mut esc) = (String::with_capacity(src.len() + 4), false, false);
+    for c in src.chars() {
+        if in_str {
+            in_str = esc || c != '"';
+            esc = !esc && c == '\\';
+        } else if c == '"' {
+            match bare_name(&out) {
+                Some(at) => out.insert(at, '"'),
+                None => in_str = true,
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Some models fall back to the way they were taught to call tools, such as
+/// {"name":"click","e":13} or {"name":"click","arguments":{"e":13}}.
+fn read(mut v: Value) -> Result<Action, String> {
+    const VERBS: &[&str] =
+        &["plan", "think", "click", "type", "key", "scroll", "drag", "open", "url", "switch", "wait", "expect", "look", "ask", "done", "fail"];
+    if let Some(o) = v.as_object_mut().filter(|o| !o.contains_key("a")) {
+        let verb = o.get("name").and_then(Value::as_str).filter(|n| VERBS.contains(n)).map(String::from);
+        if let Some(verb) = verb {
+            o.remove("name");
+            for k in ["arguments", "parameters", "input"] {
+                if let Some(Value::Object(inner)) = o.remove(k) {
+                    o.extend(inner);
+                }
+            }
+            o.insert("a".into(), verb.into());
+        }
+    }
+    serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
 /// Models often write `C:\Users\new` without doubling the backslashes. JSON would reject
@@ -212,6 +264,28 @@ fn fix_backslashes(src: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_a_thought_that_quotes_the_screen() {
+        let got = StreamParser::default().feed("{\"a\":\"think\",\"t\":\"It shows \"Reply sent\". Done.\"}\n{\"a\":\"done\",\"say\":\"ok\"}\n");
+        assert!(matches!(&got[0], Ok(Action::Think { t }) if t.starts_with("It shows")), "{got:?}");
+        assert!(matches!(&got[1], Ok(Action::Done { .. })), "{got:?}");
+    }
+
+    #[test]
+    fn puts_back_a_dropped_quote() {
+        let got = StreamParser::default().feed("{\"a\":\"type\",\"t\":\"Hi, I'm in.\",clear\":true,e\":81}\n{\"a\":\"look\"}\n");
+        assert!(matches!(&got[0], Ok(Action::Type { t, e: Some(81), .. }) if t == "Hi, I'm in."), "{got:?}");
+        assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn reads_tool_call_habits() {
+        let mut p = StreamParser::default();
+        let got = p.feed("<|message_model|>click<|content_invoke_tool_json|>{\"name\":\"click\",\"e\":13}<|end_message|>{\"name\":\"key\",\"arguments\":{\"k\":\"left\"}}{\"a\":\"click\",\"name\":\"type\"}");
+        let click = |name: Option<&str>, e| Action::Click { name: name.map(String::from), e, x: None, y: None, b: None };
+        assert_eq!(got, [Ok(click(None, Some(13))), Ok(Action::Key { k: "left".into() }), Ok(click(Some("type"), None))]);
+    }
 
     fn all(chunks: &[&str]) -> Vec<Result<Action, String>> {
         let mut p = StreamParser::default();
@@ -270,6 +344,7 @@ mod tests {
         assert_eq!(got[0], Ok(Action::Click { name: Some("Save".into()), e: None, x: None, y: None, b: None }));
         assert_eq!(got[1], Ok(Action::Expect { t: "Saved".into() }));
         assert_eq!(got[2], Ok(Action::Look {}));
+        assert_eq!(all(&[r#"{"a":"read","e":3}"#])[0], Ok(Action::Look {}));
         // The model reads its own lines back, so they stay as short as it wrote them.
         assert_eq!(serde_json::to_string(got[0].as_ref().unwrap()).unwrap(), r#"{"a":"click","name":"Save"}"#);
     }

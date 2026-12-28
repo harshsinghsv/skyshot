@@ -125,7 +125,7 @@ A small neural network on your computer tells voices from noise, and only voices
 | On your computer | Ollama, LM Studio |
 | Anywhere else | Any server that speaks the OpenAI format |
 
-On NVIDIA, SkyShot suggests **Inkling 2 Mini**, the quickest one that got every task right in [our test](crates/engine/examples/models.rs). You can run it on any provider's models.
+On NVIDIA, SkyShot suggests **Inkling 2 Mini**, the quickest one that got every task right in [our test](crates/engine/examples/models.rs). You can run it on any provider's models. On DeepSeek it suggests **`deepseek-flash`**, which can see screenshots and was [trained to use a computer](https://api-docs.deepseek.com/guides/computer_use). It hasn't been through our test yet.
 
 Pick a fast model that can see images. Most of the time a task takes is the model's time, so this matters more than any other setting. For text-only models, turn off **Send screenshots to the model** and SkyShot works from the list of controls instead.
 

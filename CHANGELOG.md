@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+- DeepSeek works from the start: add a key and SkyShot picks `deepseek-flash`, the DeepSeek model trained to use a computer. It can see screenshots, and on Instant it acts without thinking first.
+- SkyShot checks its work. Before it sends, orders or applies for something, the model has to go through the task and every box on the screen. If a reply breaks off, that check starts over.
+- It opens and reads all the choices before it picks one, and doesn't fill in names, numbers or addresses it hasn't read anywhere.
+- When a model hangs, SkyShot asks again instead of waiting a minute. When the service is crowded, it keeps trying, and on NVIDIA another free model stands in.
+- Longer tasks and turn-based games get more steps.
+- It understands replies with small mistakes in them, such as a missing quote.
+
+### Good to know
+- DeepSeek was set up from its documentation and hasn't been tried with a real key yet.
+- Games such as 2048 and Connect Four are still its weak spot.
+
 ## [2.0.3] - 2026-12-27
 
 - You no longer need to say "SkyShot". Turn on the microphone and talk. Your model tells requests from other talk in the room, so what is said near the microphone goes to it as text. For a noisy room, turn on **Only listen for "SkyShot"** in Settings.

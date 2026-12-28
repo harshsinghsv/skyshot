@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Jobs - Workline</title><script src="common.js"></script>
+<nav><a href="board.html">Jobs</a><a href="mycv.html">My CV</a></nav><main><h1>Jobs</h1><div id="l"></div></main>
+<script>
+const J=[["Frontend developer","Oakline","Remote","72,000","React, TypeScript. Shared on-call, one week in five."],["Frontend developer","Pico Maps","Lisbon office","68,000","React. Four days a week in the office."],["Backend developer","Tidewell","Remote","80,000","Go and Postgres. No on-call."],["Frontend developer","Fernhill Health","Remote","65,000","React, TypeScript, accessibility. No on-call."],["Web developer","Quickcart","Remote","48,000","React. No on-call."]];
+const q=new URLSearchParams(location.search).get("j");
+if(q===null)J.forEach((j,i)=>l.append(el("div",{className:"card"},el("h3",{textContent:j[0]}),el("p",{textContent:j[1]+", "+j[2]}),el("a",{href:"board.html?j="+i,textContent:"Details: "+j[1]}))));
+else{const j=J[q];document.title=j[1]+" - Workline";l.append(el("div",{className:"card"},el("h2",{textContent:j[0]+" at "+j[1]}),el("p",{textContent:j[2]}),el("p",{textContent:"Pay: "+j[3]+" a year"}),el("p",{textContent:j[4]}),el("a",{href:"applyjob.html?c="+encodeURIComponent(j[1]),textContent:"Apply now"})))}
+</script>

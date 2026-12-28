@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Snake</title><script src="common.js"></script>
+<main><h1>Snake</h1><p>Steer with the arrow keys. Eat the red squares. Space starts, and starts again after a crash.</p><canvas id="c" width="480" height="480"></canvas></main>
+<script>
+const x=c.getContext("2d"),N=12;let S,d,f,on=false,score=0,best=0,r=3,starts=0;const rnd=()=>(r=r*16807%2147483647)/2147483647;
+const food=()=>{do f=[rnd()*N|0,rnd()*N|0];while(S.some(p=>p+""===f+""))},fresh=()=>{S=[[3,6],[2,6],[1,6]];d=[1,0];score=0;food()};
+function draw(){x.fillStyle="#fff";x.fillRect(0,0,480,480);x.fillStyle="#d22";x.fillRect(f[0]*40+4,f[1]*40+4,32,32);S.forEach((p,i)=>{x.fillStyle=i?"#4a4":"#161";x.fillRect(p[0]*40+2,p[1]*40+2,36,36)});x.fillStyle="#111";x.font="20px sans-serif";x.fillText((on?"":"Press Space. ")+"Score "+score,10,22);}
+fresh();draw();setInterval(()=>{if(!on)return;const h=[S[0][0]+d[0],S[0][1]+d[1]];if(h.some(v=>v<0||v>=N)||S.some(p=>p+""===h+"")){on=false;draw();return}S.unshift(h);if(h+""===f+""){score++;best=Math.max(best,score);report({snake:best,starts});food()}else S.pop();draw()},500);
+onkeydown=e=>{const k={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(k){e.preventDefault();if(k[0]!==-d[0]||k[1]!==-d[1])d=k}if(e.key===" "){e.preventDefault();if(!on){fresh();on=true;starts++;report({snake:best,starts});draw()}}};
+</script>

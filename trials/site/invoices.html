@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><title>Invoices - Ledger</title><script src="common.js"></script>
+<main><h1>Invoices</h1><table id="t"><tr><th>Number</th><th>Customer</th><th>Amount</th><th>Status</th></tr></table></main>
+<script>[["A-101","Birch Ltd",420,"Paid"],["A-102","Cobalt","185","Unpaid"],["A-103","Dune Co",960,"Unpaid"],["A-104","Birch Ltd",75,"Unpaid"],["A-105","Elm",310,"Paid"],["A-106","Cobalt",640,"Cancelled"],["A-107","Fjord",238,"Unpaid"]].forEach(r=>t.append(el("tr",{},...r.map(x=>el("td",{textContent:x})))));</script>

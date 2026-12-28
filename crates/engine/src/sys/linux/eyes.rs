@@ -20,10 +20,15 @@ const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
 
 const ACTIVE: u32 = 1;
+const CHECKED: u32 = 4;
 const EDITABLE: u32 = 7;
 const FOCUSED: u32 = 12;
 const SENSITIVE: u32 = 24;
 const SHOWING: u32 = 25;
+const SELECTED: u32 = 23;
+/// Not hidden, though it may be scrolled out of view.
+const VISIBLE: u32 = 30;
+const WEB_PAGE: u32 = 95;
 
 /// Where a control lives: the app's address on the bus, and its path there.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, Type)]
@@ -131,7 +136,7 @@ impl Backend {
             if f.role == 40 || !matches!(kind(&f), Some("Edit" | "ComboBox")) {
                 return None;
             }
-            self.bus.text(&n, 20_000).await
+            self.bus.text(&n, 20_000).await.filter(|t| !hollow(t))
         })
     }
 }
@@ -151,6 +156,23 @@ impl Bus {
 
     async fn text(&self, n: &Node, max: i32) -> Option<String> {
         self.ask(n, "org.a11y.atspi.Text", "GetText", &(0i32, max)).await
+    }
+
+    /// What a field holds. A drop-down list has no text of its own, only a chosen item.
+    async fn value(&self, n: &Node) -> Option<String> {
+        let own = self.text(n, 200).await;
+        if own.as_ref().is_some_and(|t| !hollow(t)) || self.ask::<u32>(n, ACCESSIBLE, "GetRole", &()).await != Some(11) {
+            return own.filter(|t| !hollow(t));
+        }
+        let mut level = vec![n.clone()];
+        for _ in 0..3 {
+            level = join_all(level.iter().map(|n| self.children(n))).await.into_iter().flatten().take(200).collect();
+            let facts = join_all(level.iter().map(|n| self.facts(n))).await;
+            if let Some(f) = facts.into_iter().flatten().find(|f| f.is(SELECTED) && !f.name.is_empty()) {
+                return Some(f.name);
+            }
+        }
+        None
     }
 
     async fn facts(&self, n: &Node) -> Option<Facts> {
@@ -207,25 +229,37 @@ impl Bus {
         let tops = self.windows(w).await;
         let Some(first) = tops.first() else { return };
         let shift = self.shift(first, w.hwnd).await;
-        let mut level: Vec<(Vec<u32>, Node)> = tops.into_iter().enumerate().map(|(i, n)| (vec![i as u32], n)).collect();
+        // With the part of the page that's in view, for whatever is inside a page.
+        let mut level: Vec<(Vec<u32>, Node, Option<Rect>)> = tops.into_iter().enumerate().map(|(i, n)| (vec![i as u32], n, None)).collect();
+        let mut away: Vec<(Vec<u32>, El, Node)> = Vec::new();
+        let mut page: Option<Rect> = None;
         // Found level by level, but listed in reading order, which is the order of the tree.
         let mut all: HashMap<Vec<u32>, (El, Node)> = HashMap::new();
         let mut seen = 0;
         while !level.is_empty() && seen < MAX_NODES && t0.elapsed() < BUDGET {
             level.truncate(600);
             seen += level.len();
-            let facts = join_all(level.iter().map(|(_, n)| async move { tokio::join!(self.facts(n), self.children(n)) })).await;
+            let facts = join_all(level.iter().map(|(_, n, _)| async move { tokio::join!(self.facts(n), self.children(n)) })).await;
             let mut next = Vec::new();
             let mut fields = Vec::new();
-            for ((key, node), (f, children)) in level.into_iter().zip(facts) {
+            for ((key, node, mut inside), (f, children)) in level.into_iter().zip(facts) {
                 let Some(f) = f else { continue };
                 // Hidden pages, closed menus and rows scrolled away, with everything in them.
-                if !f.is(SHOWING) {
+                let further = !f.is(SHOWING) && f.is(VISIBLE) && inside.is_some() && found.everything();
+                if !f.is(SHOWING) && !further {
                     continue;
                 }
                 let r = moved(f.rect, shift);
                 let k = kind(&f);
-                if let (Some(k), Some(r)) = (k.filter(|k| *k != "Text" || text), r.intersect(&area)) {
+                if f.role == WEB_PAGE && f.is(SHOWING) && inside.is_none() {
+                    inside = r.intersect(&area);
+                    if inside.is_some_and(|v| page.is_none_or(|p| v.w * v.h > p.w * p.h)) {
+                        page = inside;
+                    }
+                }
+                if let (true, Some(k)) = (further, k.filter(|k| *k != "Text" || text)) {
+                    away.push((key.clone(), describe(&f, k, shift), node));
+                } else if let (Some(k), Some(r)) = (k.filter(|k| *k != "Text" || text), r.intersect(&area)) {
                     let mut e = describe(&f, k, shift);
                     e.rect = r;
                     if matches!(k, "Edit" | "ComboBox") && !e.password {
@@ -236,10 +270,10 @@ impl Bus {
                 next.extend(children.into_iter().enumerate().map(|(i, c)| {
                     let mut k = key.clone();
                     k.push(i as u32);
-                    (k, c)
+                    (k, c, inside)
                 }));
             }
-            let values = join_all(fields.iter().map(|(_, n)| self.text(n, 200))).await;
+            let values = join_all(fields.iter().map(|(_, n)| self.value(n))).await;
             for ((key, _), v) in fields.into_iter().zip(values) {
                 if let (Some((e, _)), Some(v)) = (all.get_mut(&key), v) {
                     e.value = v;
@@ -251,6 +285,12 @@ impl Bus {
         list.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, (e, n)) in list {
             found.add(e, n);
+        }
+        if let Some(view) = page {
+            away.sort_by(|a, b| a.0.cmp(&b.0));
+            let values = join_all(away.iter().map(|(_, e, n)| async move { if e.kind == "Edit" || e.kind == "ComboBox" { self.value(n).await } else { None } })).await;
+            let rest = away.into_iter().zip(values).map(|((_, e, n), v)| (El { value: v.unwrap_or(e.value.clone()), ..e }, n)).collect();
+            found.add_away(rest, view);
         }
     }
 
@@ -277,6 +317,11 @@ impl Bus {
     }
 }
 
+/// Browsers put this mark where a control sits inside a text.
+fn hollow(t: &str) -> bool {
+    !t.is_empty() && t.chars().all(|c| c == '\u{fffc}')
+}
+
 fn moved(r: Rect, by: (i32, i32)) -> Rect {
     Rect { x: r.x + by.0, y: r.y + by.1, ..r }
 }
@@ -286,7 +331,7 @@ fn describe(f: &Facts, kind: &str, shift: (i32, i32)) -> El {
         id: 0,
         kind: kind.into(),
         name: f.name.clone(),
-        value: String::new(),
+        value: if matches!(kind, "CheckBox" | "RadioButton") { if f.is(CHECKED) { "on" } else { "off" }.into() } else { String::new() },
         rect: moved(f.rect, shift),
         focused: f.is(FOCUSED),
         enabled: f.is(SENSITIVE),
@@ -311,9 +356,11 @@ fn kind(f: &Facts) -> Option<&'static str> {
         32 | 26 | 90 => "ListItem",
         91 => "TreeItem",
         56 => "DataItem",
+        WEB_PAGE => "Document",
         51 => "Slider",
         52 => "Spinner",
-        29 | 61 | 73 | 83 | 116 => "Text",
+        // A picture with a label says something: the squares of a board often are one each.
+        27 | 29 | 61 | 73 | 83 | 116 => "Text",
         _ => return None,
     })
 }
