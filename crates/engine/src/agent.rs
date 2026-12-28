@@ -163,6 +163,8 @@ struct Run {
     known: std::collections::HashMap<u32, String>,
     /// Boxes filled since the last look, and whether a button was pressed after that.
     filled: Vec<(u32, String, bool)>,
+    /// What it answered on this form, also on pages of it that are gone.
+    answers: Vec<(String, String)>,
     /// The next reply decides something that matters, so it's worth thinking for.
     careful: bool,
     /// The next reply needs everything done so far, not only the last few actions.
@@ -377,6 +379,7 @@ impl Engine {
             doubted: Vec::new(),
             known: Default::default(),
             filled: Vec::new(),
+            answers: Vec::new(),
             careful: false,
             recap: false,
             nudged: false,
@@ -1239,7 +1242,7 @@ impl Engine {
         let serious = run.guided && !matches!(a, Action::Type { .. }) && matches!(safety::check(a, target.as_ref(), here.as_ref(), ""), Verdict::Ask(_));
         if blindly && serious {
             let before = if twice { " You already did this once, and doing it again makes a second one, such as a second message or order. Unless the task needs two, don't." } else { "" };
-            let why = format!("Not done yet: {label}. It may not be possible to undo.{before} This screen says: {}. First write a think line that says who or what that is, goes through every condition in the task and in what you read for it, and says whether this person or item meets each one, and whether every box on this screen holds what it should. If one doesn't, go back and put it right. If all of it is right, do it.{}", headline(run), unopened(&run.links, &run.said));
+            let why = format!("Not done yet: {label}. It may not be possible to undo.{before} This screen says: {}. First write a think line that says who or what that is, goes through every condition in the task and in what you read for it, and says whether this person or item meets each one, and whether every box on this screen holds what it should. If one doesn't, go back and put it right. If all of it is right, do it.{}{}", headline(run), answered(&run.answers), unopened(&run.links, &run.said));
             run.held = Some(label);
             run.sent_back += 1;
             run.careful = true;
@@ -1313,6 +1316,10 @@ impl Engine {
                 self.emit(Event::Action { n, label: label.clone(), ok: true, ms });
                 if serious {
                     run.sent.push(label.clone());
+                    run.answers.clear();
+                }
+                if let Some(el) = &target {
+                    note_answer(&mut run.answers, a, el);
                 }
                 if let (Action::Type { t, .. }, Some(id)) = (a, e) {
                     run.filled.push((id, t.clone(), false));
@@ -2141,6 +2148,28 @@ fn boxes(els: &[El]) -> Option<String> {
     (!all.is_empty()).then(|| format!("The boxes on this screen: {}.", all.join("; ")))
 }
 
+/// Keeps what was typed into a box or picked from a few choices.
+fn note_answer(answers: &mut Vec<(String, String)>, a: &Action, el: &El) {
+    let new = match a {
+        Action::Type { t, .. } if !el.password && !el.name.is_empty() => (el.name.clone(), t.clone()),
+        Action::Click { .. } if el.kind == "RadioButton" => (String::new(), el.name.clone()),
+        _ => return,
+    };
+    // Typing in a box again replaces what it had. A choice doesn't say what it was a choice of.
+    answers.retain(|old| if new.0.is_empty() { *old != new } else { old.0 != new.0 });
+    answers.push(new);
+}
+
+/// The answers so far, to hold against what it read. The page with a wrong one may be long gone.
+fn answered(answers: &[(String, String)]) -> String {
+    if answers.is_empty() {
+        return String::new();
+    }
+    let last = &answers[answers.len().saturating_sub(20)..];
+    let all: Vec<String> = last.iter().map(|(name, v)| if name.is_empty() { format!("picked \"{}\"", clip(v, 60)) } else { format!("\"{}\": \"{}\"", clip(name, 50), clip(&v.replace('\n', " "), 80)) }).collect();
+    format!(" You answered, in this order, also on earlier pages: {}. Compare each with what you read, word for word and number for number. If one is wrong, go back to its page and change it first.", all.join("; "))
+}
+
 /// Whether something that was held back may go ahead. A new look alone isn't a check: a reply that
 /// broke off gets one too. A model that never says what it checked is let through in the end.
 fn has_checked(thought: bool, fresh: bool, sent_back: u32) -> bool {
@@ -2731,6 +2760,21 @@ mod tests {
         for (name, field) in [("Book", false), ("Pay now", true), ("Remove", false), ("Pets", false), ("Pay", false)] {
             assert_eq!(further(&els, name, field), None, "{name}");
         }
+    }
+
+    #[test]
+    fn keeps_the_answers_of_earlier_pages() {
+        let el = |kind: &str, name: &str, password: bool| El { kind: kind.into(), name: name.into(), password, ..Default::default() };
+        let typed = |t: &str| Action::Type { t: t.into(), name: None, e: None, enter: false, clear: false };
+        let click = Action::Click { name: None, e: None, x: None, y: None, b: None };
+        let mut all = Vec::new();
+        assert_eq!(answered(&all), "");
+        note_answer(&mut all, &typed("Lena"), &el("Edit", "Full name", false));
+        note_answer(&mut all, &typed("Lena Marsh"), &el("Edit", "Full name", false));
+        note_answer(&mut all, &typed("hunter2"), &el("Edit", "Password", true));
+        note_answer(&mut all, &click, &el("RadioButton", "1 month", false));
+        note_answer(&mut all, &click, &el("Button", "Continue", false));
+        assert!(answered(&all).contains(r#"earlier pages: "Full name": "Lena Marsh"; picked "1 month". Compare"#));
     }
 
     #[test]

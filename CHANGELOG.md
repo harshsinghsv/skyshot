@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - DeepSeek works from the start: add a key and SkyShot picks `deepseek-flash`, the DeepSeek model trained to use a computer. It can see screenshots, and on Instant it acts without thinking first.
-- SkyShot checks its work. Before it sends, orders or applies for something, the model has to go through the task and every box on the screen. If a reply breaks off, that check starts over.
+- SkyShot checks its work. Before it sends, orders or applies for something, the model has to go through the task and every box on the screen. It sees its answers from earlier pages of a form too, and if a reply breaks off, the check starts over.
 - It opens and reads all the choices before it picks one, and doesn't fill in names, numbers or addresses it hasn't read anywhere.
 - When a model hangs, SkyShot asks again instead of waiting a minute. When the service is crowded, it keeps trying, and on NVIDIA another free model stands in.
 - Longer tasks and turn-based games get more steps.
