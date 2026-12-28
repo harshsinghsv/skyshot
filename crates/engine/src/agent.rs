@@ -1723,6 +1723,7 @@ pub fn prompt(grid: bool, vision: bool) -> String {
 {{"a":"fail","say":"..."}}  impossible, and why in one sentence
 
 How to work:
+- For greetings, small talk, or questions that don't ask to change anything on screen (e.g. "hi", "sup mate", "what's up", "how are you", "thanks"), reply directly with ONE line: {{"a":"done","say":"..."}}. Never open PowerShell, CMD, or Notepad just to print or echo text.
 - Act. Take the shortest route: open, url and keyboard shortcuts beat hunting through menus.
 - Each reply costs seconds, so write the whole plan in one, up to and including done. The lines run in order without waiting for you.
 - For anything on the list, use its number. Numbers change every turn, so only use the latest list. For a screen that comes up on the way, use the names it is sure to have. No waiting is needed in between.
