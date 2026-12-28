@@ -679,7 +679,7 @@ impl Engine {
                         if (run.actions >= WORTH_CHECKING || run.actions > 0 && (steps + looks >= 4 || run.said.split_whitespace().count() >= 14)) && (checks == 0 || checks == 1 && !related(&run.links, &run.said).is_empty()) {
                             checks += 1;
                             run.recap = true;
-                            notes.push(format!("Check before you finish. In a think line, take the task one part at a time and compare it with the screen and with what you did: was every part done, for the right person or item, with the right thing in every box? Read what's on the screen, don't assume. If this screen can't show whether every part was done, go to the page that can, such as the list the items were on, and look there first. Put right what's wrong. If all of it is right, reply done with the result.{}{}", ledger(&run.links, &run.put_away), unopened(&run.links, &run.said)));
+                            notes.push(format!("Check before you finish. In a think line, take the task one part at a time and compare it with the screen and with what you did: was every part done, for the right person or item, with the right thing in every box? Read what's on the screen, don't assume. If this screen can't show whether every part was done, go to the page that can, such as the list the items were on, and look there first. Put right what's wrong. If all of it is right, reply done with the result.{}{}", ledger(&run.links, &run.put_away, &run.said), unopened(&run.links, &run.said)));
                             break 'reply;
                         }
                         finish = Some(("done", say.clone()));
@@ -1515,9 +1515,11 @@ impl Engine {
                     }
                     return Ok(String::new());
                 }
+                let mut offered = Vec::new();
                 if let (Some(p), Some("ComboBox")) = (at, field.as_ref().map(|f| f.kind.as_str())) {
-                    if self.choose(t, p, &hands)? {
-                        return Ok(String::new());
+                    match self.choose(t, p, &hands)? {
+                        Ok(()) => return Ok(String::new()),
+                        Err(list) => offered = list,
                     }
                 }
                 if let Some((x, y)) = at {
@@ -1530,7 +1532,12 @@ impl Engine {
                 }
                 hands.type_text(t)?;
                 // The system accepts keystrokes that an app then mangles, so read them back.
-                if self.arrived(t, field.as_ref(), here.as_ref(), &hands)? == Some(false) {
+                let arrived = self.arrived(t, field.as_ref(), here.as_ref(), &hands)?;
+                // A search box takes any text and offers a few of its own. A plain list takes only those.
+                if arrived != Some(true) && offered.len() >= 2 {
+                    return Err(bad(format!("There's no \"{}\" in this list. It has: {}. Pick the one that fits best.", clip(t, 60), quoted(offered.iter().map(String::as_str)))));
+                }
+                if arrived == Some(false) {
                     return Err(bad("The field doesn't show exactly what was typed. Look at it before going on.".into()));
                 }
                 if *enter {
@@ -1628,7 +1635,7 @@ impl Engine {
         // An app can still be working through long text after the last key was sent.
         let patience = Duration::from_millis(300 + 3 * text.len() as u64);
         // No answer isn't a yes: a web page's own message can take the focus just when keys come in.
-        let by_name = field.filter(|f| f.kind == "Edit" && !f.password && !f.name.is_empty() && text.len() <= 150).zip(here);
+        let by_name = field.filter(|f| matches!(f.kind.as_str(), "Edit" | "ComboBox") && !f.password && !f.name.is_empty() && text.len() <= 150).zip(here);
         let (t0, mut silent) = (Instant::now(), 0);
         loop {
             self.0.gate.sleep(20, hands.epoch)?;
@@ -1655,16 +1662,17 @@ impl Engine {
     }
 
     /// Picks an option in a drop-down list. Typing isn't enough: a space can open or close the
-    /// list halfway through a name. `false` if the option can't be found.
-    fn choose(&self, option: &str, (x, y): (i32, i32), hands: &Hands) -> Result<bool, HandError> {
+    /// list halfway through a name. Gives what the list has instead if the option can't be found.
+    fn choose(&self, option: &str, (x, y): (i32, i32), hands: &Hands) -> Result<Result<(), Vec<String>>, HandError> {
         let gate = &*self.0.gate;
+        let mut offered: Vec<String> = Vec::new();
         // It may have been open already, and then the first click closes it.
         for _ in 0..2 {
             hands.click(x, y, "left")?;
             let t0 = Instant::now();
             while t0.elapsed() < Duration::from_millis(500) {
                 gate.sleep(60, hands.epoch)?;
-                let Some(w) = working_window() else { return Ok(false) };
+                let Some(w) = working_window() else { return Ok(Err(offered)) };
                 let els = self.0.eyes.find(roots_of(&w), win::display_of(w.hwnd), Want::Named { name: option.into(), field: false });
                 let options: Vec<El> = els.into_iter().filter(|e| matches!(e.kind.as_str(), "ListItem" | "MenuItem")).collect();
                 let (hits, sure) = eyes::named(&options, option);
@@ -1672,12 +1680,16 @@ impl Engine {
                     let (x, y) = one.rect.center();
                     hands.click(x, y, "left")?;
                     gate.sleep(80, hands.epoch)?;
-                    return Ok(true);
+                    return Ok(Ok(()));
+                }
+                if offered.is_empty() {
+                    let els = self.0.eyes.snap(roots_of(&w), win::display_of(w.hwnd), true).unwrap_or_default();
+                    offered = els.into_iter().filter(|e| e.kind == "ListItem" && e.enabled && !e.name.is_empty()).map(|e| e.name).take(30).collect();
                 }
             }
         }
         hands.press("escape")?;
-        Ok(false)
+        Ok(Err(offered))
     }
 
     /// The one "Back to inbox" on the page, if there is one.
@@ -2273,9 +2285,14 @@ fn rows_seen(links: &[(String, bool)]) -> String {
 }
 
 /// What really happened to the items on a list, for when the model thinks it did them all.
-fn ledger(links: &[(String, bool)], away: &[String]) -> String {
+fn ledger(links: &[(String, bool)], away: &[String], task: &str) -> String {
     if away.is_empty() {
-        return String::new();
+        // Models that opened every newsletter remember archiving them.
+        let asked = task.split(|c: char| !c.is_alphanumeric()).find(|w| puts_away(w));
+        return match asked.filter(|_| links.len() >= 3) {
+            Some(w) => format!(" For the record, you haven't pressed any button to {} anything. Opening an item doesn't do that.", w.to_lowercase()),
+            None => String::new(),
+        };
     }
     let rest = links.iter().map(|(n, _)| n.as_str()).filter(|n| !away.iter().any(|a| a == n)).take(20);
     format!(" For the record, you put away {} and nothing else. Still there: {}.", quoted(away.iter().map(String::as_str)), quoted(rest))
@@ -2883,6 +2900,14 @@ mod tests {
         // Back on the list, Dana's message has a new number.
         assert!(rows_like(&inbox, Some(24)).is_empty() && is_row(&rows, "Button", "Dana Ruiz: Lunch on Thursday?"));
         assert!(!is_row(&rows, "Button", "Archive") && !is_row(&rows, "Text", "Gadget Weekly: 50 deals"));
+    }
+
+    #[test]
+    fn says_when_nothing_was_put_away() {
+        let rows: Vec<(String, bool)> = ["Gadget Weekly: 50 deals", "Cook Along: soups", "Dana Ruiz: Lunch"].map(|n| (n.to_string(), true)).into();
+        assert!(ledger(&rows, &[], "Archive every newsletter").contains("haven't pressed any button to archive"));
+        assert_eq!(ledger(&rows, &[], "Reply to Dana"), "");
+        assert!(ledger(&rows, &[rows[0].0.clone()], "Archive every newsletter").contains("Still there: \"Cook Along"));
     }
 
     #[test]
