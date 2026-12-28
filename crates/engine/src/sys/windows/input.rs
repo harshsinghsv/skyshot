@@ -92,6 +92,7 @@ fn composes(layout: HKL) -> bool {
 }
 
 /// Pause after each `Stroke::Char`. 6 ms is known to lose text in Windows 11 Notepad.
+#[allow(dead_code)]
 const CHAR_PAUSE_MS: u64 = 12;
 
 fn unicode(unit: u16, up: bool) -> INPUT {
@@ -142,36 +143,109 @@ impl Typist {
         self.0.len()
     }
 
-    /// Sends the next few characters from `i`. Returns how many went, and the pause they need.
+    /// Sends the next character from `i`. One key per tick at ~55 chars/sec avoids Win11 Notepad dropping keys.
     pub fn send(&mut self, i: usize) -> Result<(usize, u64), String> {
-        let mut batch = Vec::with_capacity(32);
+        let mut batch = Vec::with_capacity(8);
         if let Stroke::Char(c) = self.0[i] {
             let mut b = [0u16; 2];
             for u in c.encode_utf16(&mut b) {
                 batch.extend([unicode(*u, false), unicode(*u, true)]);
             }
             send(&batch)?;
-            return Ok((1, CHAR_PAUSE_MS));
+            return Ok((1, 18));
         }
-        let mut n = 0;
-        for s in self.0[i..].iter().take(8) {
-            let Stroke::Key(vk, shift) = *s else { break };
-            if shift {
-                batch.push(key(VK_SHIFT, false));
-            }
-            batch.extend([key(vk, false), key(vk, true)]);
-            if shift {
-                batch.push(key(VK_SHIFT, true));
-            }
-            n += 1;
-            // Enter can move the focus, so stop and let the caller look again.
-            if vk == VK_RETURN {
-                break;
-            }
+        let Stroke::Key(vk, shift) = self.0[i] else {
+            return Ok((1, 18));
+        };
+        if shift {
+            batch.push(key(VK_SHIFT, false));
+        }
+        batch.extend([key(vk, false), key(vk, true)]);
+        if shift {
+            batch.push(key(VK_SHIFT, true));
         }
         send(&batch)?;
-        Ok((n, 6))
+        Ok((1, if vk == VK_RETURN { 35 } else { 16 }))
     }
+}
+
+/// Reads current Unicode clipboard text (if any), ignoring non-text formats.
+fn get_clipboard_text() -> Option<String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+        let result = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let hg = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hg) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(hg);
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// Writes UTF-16 text into the Windows clipboard.
+fn set_clipboard_text(text: &str) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = (|| {
+            let _ = EmptyClipboard();
+            let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else { return false };
+            let ptr = GlobalLock(mem) as *mut u16;
+            if ptr.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_ok()
+        })();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+/// Pastes multi-character text reliably via clipboard + Ctrl+V (preserves prior clipboard text).
+/// Avoids Windows 11 Notepad and Electron apps dropping/scrambling rapid SendInput keystrokes.
+pub fn paste_text(text: &str) -> bool {
+    let previous = get_clipboard_text();
+    let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    if !set_clipboard_text(&normalized) {
+        return false;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let keys = [VK_CONTROL, VIRTUAL_KEY('V' as u16)];
+    let ok = chord(&keys, true).is_ok();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let _ = chord(&[VIRTUAL_KEY('V' as u16), VK_CONTROL], false);
+    // Give the target app time to read the clipboard before restoring the user's previous text.
+    std::thread::sleep(std::time::Duration::from_millis(140));
+    if let Some(old) = previous {
+        let _ = set_clipboard_text(&old);
+    }
+    ok
 }
 
 /// The key, and whether it needs Shift, as "?" does.

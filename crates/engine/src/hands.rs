@@ -92,9 +92,19 @@ impl Hands<'_> {
     }
 
     /// Types into whatever has the focus, and stops if another window takes it.
+    /// Uses reliable clipboard paste on Windows for longer/multi-line text so apps like
+    /// Windows 11 Notepad never drop or reorder characters.
     pub fn type_text(&self, text: &str) -> R {
+        self.gate.check(self.epoch)?;
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        #[cfg(windows)]
+        if normalized.chars().count() >= 16 || normalized.contains('\n') {
+            if input::paste_text(&normalized) {
+                return Ok(());
+            }
+        }
         let mut home = win::foreground_hwnd();
-        let mut typist = Typist::new(&text.replace("\r\n", "\n").replace('\r', "\n"), home);
+        let mut typist = Typist::new(&normalized, home);
         let mut i = 0;
         while i < typist.len() {
             self.gate.check(self.epoch)?;
