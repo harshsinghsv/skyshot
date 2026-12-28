@@ -92,7 +92,7 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
         };
     }
     if user.contains("press the missing one") {
-        return if turns == 0 {
+        return if turns < 2 {
             vec![line(0, json!({"a":"click","name":"Nowhere"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
         } else {
             vec![line(0, json!({"a":"done","say":"checked"}))]
@@ -329,9 +329,12 @@ async fn main() {
     b.check("one go is quicker", took[1] < took[0], format!("({:?} instead of {:?})", took[1], took[0]));
 
     // A name that isn't there ends the plan, and the next look comes with a picture.
+    // One miss is told in words, which is quicker. A second one needs a look.
+    let from = seen.lock().len();
     let t = b.start("press the missing one").await;
     let (s, m) = b.finish().await;
-    b.check("gives up on a name that isn't there, and sends a picture", s == "done" && m == "checked" && image(&seen.lock().last().unwrap().1), format!("({s}: {m}, {:?})", t.elapsed()));
+    let pictures: Vec<_> = seen.lock()[from..].iter().map(|(_, r)| image(r)).collect();
+    b.check("sends a picture once a name is missing twice", s == "done" && m == "checked" && pictures == [false, false, true], format!("({s}: {m}, pictures {pictures:?}, {:?})", t.elapsed()));
 
     // The safety rules see the control itself, however it was asked for.
     b.start("wipe it by name").await;
