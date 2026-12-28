@@ -163,6 +163,8 @@ struct Run {
     known: std::collections::HashMap<u32, String>,
     /// Boxes filled since the last look, and whether a button was pressed after that.
     filled: Vec<(u32, String, bool)>,
+    /// It was told to read something before writing.
+    urged: bool,
     /// What it answered on this form, also on pages of it that are gone.
     answers: Vec<(String, String)>,
     /// The next reply decides something that matters, so it's worth thinking for.
@@ -379,6 +381,7 @@ impl Engine {
             doubted: Vec::new(),
             known: Default::default(),
             filled: Vec::new(),
+            urged: false,
             answers: Vec::new(),
             careful: false,
             recap: false,
@@ -1193,6 +1196,14 @@ impl Engine {
                 let why = format!("Not typed: that is still the box you just filled with \"{}\", so the next screen didn't come up, or its boxes have other numbers. Look at the new list.", clip(had, 40));
                 return self.failed(a, run, t0, why);
             }
+            // Better now than when it's all written and about to be sent.
+            if let (false, true, unread) = (run.urged, t.split_whitespace().count() >= 5, related(&run.links, &run.said)) {
+                if !unread.is_empty() {
+                    run.urged = true;
+                    let why = format!("Not typed yet: you haven't read {}, and it looks like the task depends on it. Go back to the list, open it and read it first. If the task doesn't need it, type this again.", quoted(unread.iter().map(String::as_str)));
+                    return self.failed(a, run, t0, why);
+                }
+            }
             note_contacts(&mut run.contacts, &run.said);
             let mut wrote = Vec::new();
             note_contacts(&mut wrote, t);
@@ -1221,14 +1232,20 @@ impl Engine {
             }
         }
 
+        // Something only the user can decide now.
+        let mut doubt = None;
         if let (Action::Click { .. }, true, Some(button), Some(item)) = (a, run.guided, &opened, run.open.clone()) {
-            let said = verdict_on(&run.thoughts, &item);
             let asked = run.justified.iter().filter(|j| **j == item).count();
-            if puts_away(button) && said != Some(true) && asked < 2 {
-                run.justified.push(item.clone());
-                run.recap = true;
-                let why = format!("Not done yet: Click “{button}” with \"{item}\" open. {} Which of these does the task mean? Answer in one think line, with the name and then yes or no for each: {}. Then do it only for the ones that are a yes, and go back from the others.", if said == Some(false) { "You said no to this one yourself." } else { "You haven't said that the task means this one." }, rows_seen(&run.links));
-                return self.failed(a, run, t0, why);
+            if puts_away(button) {
+                match may_put_away(&run.links, &run.thoughts, &item, asked) {
+                    Leave::Go => {}
+                    Leave::AskUser => doubt = Some(format!("Click “{button}” with “{}” open?\nThe model never said whether you meant this one.", clip(&item, 60))),
+                    Leave::No(why) => {
+                        run.justified.push(item.clone());
+                        run.recap = true;
+                        return self.failed(a, run, t0, format!("Not done: Click “{button}” with \"{item}\" open. {why}"));
+                    }
+                }
             }
         }
 
@@ -1237,7 +1254,8 @@ impl Engine {
         let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.sure);
         // Left to themselves, models apply for the wrong job and answer the wrong person.
         let again = run.held.as_ref() == Some(&label);
-        let skipped = again && run.sent_back < 3 && !related(&run.links, &run.said).is_empty();
+        let unread = if again { related(&run.links, &run.said) } else { Vec::new() };
+        let skipped = !unread.is_empty() && run.sent_back < 5;
         let twice = run.sent.contains(&label);
         let checked = again && has_checked(run.thought, run.actions == run.looked_at, run.sent_back);
         let blindly = run.guided && (skipped || twice && !again || !checked && (again || run.actions > run.looked_at || !run.thought && run.actions >= WORTH_CHECKING));
@@ -1245,6 +1263,12 @@ impl Engine {
         if blindly && serious {
             let before = if twice { " You already did this once, and doing it again makes a second one, such as a second message or order. Unless the task needs two, don't." } else { "" };
             let why = format!("Not done yet: {label}. It may not be possible to undo.{before} This screen says: {}. First write a think line that says who or what that is, goes through every condition in the task and in what you read for it, and says whether this person or item meets each one, and whether every box on this screen holds what it should. If one doesn't, go back and put it right. If all of it is right, do it.{}{}", headline(run), answered(&run.answers), unopened(&run.links, &run.said));
+            // Told everything at once a second time, models still miss the one thing to do.
+            let why = if skipped && run.sent_back >= 2 {
+                format!("Not done: {label}. You haven't read {}, and the task depends on it. Do only this now: go back to the list, open it, and read it. Then come back and check what you wrote against it.", quoted(unread.iter().map(String::as_str)))
+            } else {
+                why
+            };
             run.held = Some(label);
             run.sent_back += 1;
             run.careful = true;
@@ -1252,8 +1276,17 @@ impl Engine {
             return (why, Flow::Relook);
         }
         run.held = None;
-        // It was asked again and again and never said what it checked, so the user decides.
-        let verdict = if again && serious && !run.thought { safety::check(a, target.as_ref(), here.as_ref(), "") } else { verdict };
+        // It was asked again and again and still didn't do it, so the user decides.
+        if serious && again && !run.thought {
+            doubt = Some(format!("{label}?\nThe model never said what it checked."));
+        } else if serious && !unread.is_empty() {
+            doubt = Some(format!("{label}?\nThe model hasn't read {}.", quoted(unread.iter().map(String::as_str))));
+        }
+        let verdict = match (verdict, doubt) {
+            (Verdict::Never(why), _) => Verdict::Never(why),
+            (_, Some(q)) => Verdict::Ask(q),
+            (v, None) => v,
+        };
         let grant = match &verdict {
             Verdict::Ask(q) => Some((here.as_ref().map(|w| w.hwnd), q.clone())),
             _ => None,
@@ -2266,6 +2299,31 @@ fn verdict_on(thoughts: &str, item: &str) -> Option<bool> {
     said
 }
 
+enum Leave {
+    Go,
+    No(String),
+    AskUser,
+}
+
+/// Whether the open item may be archived, deleted and so on. Only a yes by name counts. Asking
+/// over and over doesn't.
+fn may_put_away(links: &[(String, bool)], thoughts: &str, item: &str, asked: usize) -> Leave {
+    let yes: Vec<&str> = links.iter().map(|(n, _)| n.as_str()).filter(|n| verdict_on(thoughts, n) == Some(true)).collect();
+    match verdict_on(thoughts, item) {
+        Some(true) => Leave::Go,
+        said if !yes.is_empty() => {
+            let not = if said.is_some() { "You said no to this one yourself." } else { "You said yes to others, but not to this one." };
+            Leave::No(format!("{not} Leave it alone. Go back to the list and open one of those you said yes to: {}.", quoted(yes.into_iter())))
+        }
+        Some(false) => Leave::No("You said no to this one yourself. Leave it alone and go back to the list.".into()),
+        None if asked < 2 => Leave::No(format!(
+            "You haven't said that the task means this one. Which of these does the task mean? Answer in one think line, with the name and then yes or no for each: {}. Then do it only for the ones that are a yes, and go back from the others.",
+            rows_seen(links)
+        )),
+        None => Leave::AskUser,
+    }
+}
+
 /// Buttons that take the open item off its list.
 fn puts_away(button: &str) -> bool {
     let first = button.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or_default().to_lowercase();
@@ -2813,6 +2871,18 @@ mod tests {
         // Back on the list, Dana's message has a new number.
         assert!(rows_like(&inbox, Some(24)).is_empty() && is_row(&rows, "Button", "Dana Ruiz: Lunch on Thursday?"));
         assert!(!is_row(&rows, "Button", "Archive") && !is_row(&rows, "Text", "Gadget Weekly: 50 deals"));
+    }
+
+    #[test]
+    fn asking_often_is_no_yes() {
+        let rows: Vec<(String, bool)> = ["Dana Ruiz: Lunch on Thursday?", "Gadget Weekly: 50 deals", "Priya Nair: Thursday schedule"].map(|n| (n.to_string(), true)).into();
+        let left = |thoughts: &str, asked| may_put_away(&rows, thoughts, &rows[0].0, asked);
+        // This is what a model wrote before it archived Dana's message on the third try.
+        let Leave::No(why) = left("gadget weekly yes, priya nair no\n", 9) else { panic!("it never said yes") };
+        assert!(why.contains("Gadget Weekly") && !why.contains("Priya"), "{why}");
+        assert!(matches!(left("dana ruiz: no\n", 9), Leave::No(_)));
+        assert!(matches!(left("dana ruiz: yes\n", 0), Leave::Go));
+        assert!(matches!(left("", 1), Leave::No(_)) && matches!(left("", 2), Leave::AskUser));
     }
 
     #[test]
