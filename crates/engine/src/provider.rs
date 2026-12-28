@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_hanging_request_is_overtaken() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
         let run = |times: [u64; 2], fails: [bool; 2]| {
             let n = std::cell::Cell::new(0);
             let r = rt.block_on(overtake(Duration::from_millis(20), || {
