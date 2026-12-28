@@ -112,8 +112,7 @@ impl Eyes {
                             let _ = tx.send(eyes.at(x, y).map(El::short));
                         }
                         Req::Holds { text, tx } => {
-                            let value = eyes.typed().filter(|v| !v.is_empty());
-                            let _ = tx.send(value.map(|v| letters(&v).contains(&letters(&text))));
+                            let _ = tx.send(eyes.typed().and_then(|v| says(&v, &text)));
                         }
                         Req::Typed { tx } => {
                             let _ = tx.send(eyes.typed());
@@ -203,6 +202,11 @@ impl Numbers {
             e.id = *self.given.entry((e.kind.clone(), e.name.clone(), *nth)).or_insert(next);
         }
     }
+}
+
+/// Whether a field with this `value` has `text` in it. An empty one may just not be readable.
+pub fn says(value: &str, text: &str) -> Option<bool> {
+    (!value.is_empty()).then(|| letters(value).contains(&letters(text)))
 }
 
 fn letters(s: &str) -> String {
@@ -398,6 +402,12 @@ pub fn clip(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_letters_that_got_lost() {
+        assert_eq!(says("lena.marsh@e.com", "lena.marsh@example.com"), Some(false));
+        assert_eq!((says("+91 555-0177", "91 5550177"), says("", "x")), (Some(true), None));
+    }
 
     #[test]
     fn keeps_lines_and_tiles() {

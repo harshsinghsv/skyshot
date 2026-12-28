@@ -1497,7 +1497,7 @@ impl Engine {
                 }
                 hands.type_text(t)?;
                 // The system accepts keystrokes that an app then mangles, so read them back.
-                if self.arrived(t, &hands)? == Some(false) {
+                if self.arrived(t, field.as_ref(), here.as_ref(), &hands)? == Some(false) {
                     return Err(bad("The field doesn't show exactly what was typed. Look at it before going on.".into()));
                 }
                 if *enter {
@@ -1587,17 +1587,33 @@ impl Engine {
         Ok(true)
     }
 
-    /// Whether the focused field now holds `text`. `None` when it can't be told.
-    fn arrived(&self, text: &str, hands: &Hands) -> Result<Option<bool>, HandError> {
+    /// Whether `text` is now in the field it was typed into. `None` when it can't be told.
+    fn arrived(&self, text: &str, field: Option<&El>, here: Option<&Win>, hands: &Hands) -> Result<Option<bool>, HandError> {
         if text.trim().is_empty() || text.len() > 2000 {
             return Ok(None);
         }
         // An app can still be working through long text after the last key was sent.
         let patience = Duration::from_millis(300 + 3 * text.len() as u64);
-        let t0 = Instant::now();
+        // No answer isn't a yes: a web page's own message can take the focus just when keys come in.
+        let by_name = field.filter(|f| f.kind == "Edit" && !f.password && !f.name.is_empty() && text.len() <= 150).zip(here);
+        let (t0, mut silent) = (Instant::now(), 0);
         loop {
             self.0.gate.sleep(20, hands.epoch)?;
-            let seen = self.0.eyes.holds(text);
+            let mut seen = self.0.eyes.holds(text);
+            if let (None, Some((f, w))) = (seen, by_name) {
+                silent += 1;
+                let same = |e: &El| e.name == f.name && (e.rect.x - f.rect.x).abs() < 40;
+                let found = self.0.eyes.find(roots_of(w), win::display_of(w.hwnd), Want::Named { name: f.name.clone(), field: true });
+                let mut found = found.into_iter().filter(same);
+                // Two boxes with the same name can't be told apart.
+                if let (Some(e), None) = (found.next(), found.next()) {
+                    seen = eyes::says(&e.value, text);
+                }
+                if seen.is_none() && silent < 3 {
+                    self.0.gate.sleep(40, hands.epoch)?;
+                    continue;
+                }
+            }
             if seen != Some(false) || t0.elapsed() > patience {
                 return Ok(seen);
             }
