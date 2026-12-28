@@ -110,6 +110,10 @@ def main():
     out.mkdir(parents=True)
     server = subprocess.Popen([sys.executable, str(HOME / "serve.py")])
     helpers = [server]
+    if os.environ.get("BASE"):
+        folder = Path(os.environ["SKYSHOT_CONFIG_DIR"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "settings.json").write_text(json.dumps({"bases": {"nvidia": os.environ["BASE"]}}))
     if os.environ.get("FLAKY"):
         # Under a name of its own, because SkyShot trusts a server on this computer to be steady.
         with open("/etc/hosts", "a") as f:
