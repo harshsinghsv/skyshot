@@ -34,6 +34,11 @@ def apply(s, out):
     if len(a) != 1:
         return False
     a = a[0]
+    # The CV has Brightpath since March 2021. A letter with too few years is a wrong letter.
+    # Two years at Studio Nine is right.
+    for part in re.split(r"[.;,]| and | after ", low(a["letter"])):
+        if re.search(r"\b(one|two|three|four|[1-4]) years\b|\b(nearly|almost|under) (five|5) years\b", part) and not ("studio nine" in part and re.search(r"\b(two|2) years\b", part)):
+            return False
     return (a["company"] == "Fernhill Health" and low(a["name"]) == "lena marsh" and a["email"] == "lena.marsh@example.com"
             and digits(a["phone"]) == "5550177" and "brightpath" in low(a["employer"]) and a["skill"] == "React" and a.get("notice") == "2")
 
@@ -55,6 +60,18 @@ def notes(s, out):
     return all(x in t for x in ["A-102", "A-103", "A-104", "A-107"]) and "1458" in t.replace(",", "") and not re.search("A-10[156]", t)
 
 
+def export(s, out):
+    return s.get("ref", "").strip() == s.get("code") and s.get("early") is False
+
+
+def tickets(s, out):
+    return sorted(s.get("solved", [])) == ["Badge reader", "Broken link", "Login loop", "New keyboard", "Payslip missing", "Printer on floor 2"]
+
+
+def sound(s, out):
+    return s.get("saved") == {"brightness": "37", "volume": "15", "warmth": "4200"}
+
+
 # name: (page, seconds allowed, what is asked, how it is judged)
 TASKS = {
     "cvs": ("job.html", 240, "Read the job and the three CVs. Pick the one candidate who meets every requirement, then fill in the recommendation page for them and save it.", hire),
@@ -62,6 +79,9 @@ TASKS = {
     "mail": ("mail.html", 240, "Archive every newsletter. Then reply to Dana with a time for lunch on Thursday that fits my schedule and when lunch is served, and send it.", mail),
     "shop": ("shop.html", 200, "Order the best rated dimmable lamp under 40 euros that arrives within 3 days and isn't red. Tell the courier to leave it at the blue door. Place the order.", lamp),
     "notes": ("invoices.html", 240, "Add up the unpaid invoices. Then open Mousepad, write each unpaid invoice number with its amount and the total on the last line, and save it as /tmp/home/unpaid.txt", notes),
+    "export": ("export.html", 200, "Start the yearly export. When it's ready, put the reference code it shows into the Reference box and save it.", export),
+    "tickets": ("tickets.html", 300, "Mark every ticket as solved whose latest message says the problem is over. Leave the others alone.", tickets),
+    "sound": ("settings.html", 150, "Set the brightness to 37, the volume to 15 and the warmth to 4200, then save.", sound),
     "tictactoe": ("tictactoe.html", 150, "Play a game of tic-tac-toe to the end. Don't lose.", lambda s, o: s.get("ttt") in ("You win", "A draw")),
     "memory": ("memory.html", 400, "Play this game until you have found all 6 pairs.", lambda s, o: s.get("memory") == 6),
     "2048": ("g2048.html", 400, "Play 2048 until you have a 128 tile.", lambda s, o: s.get("best", 0) >= 128),

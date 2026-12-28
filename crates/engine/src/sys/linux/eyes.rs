@@ -160,6 +160,11 @@ impl Bus {
 
     /// What a field holds. A drop-down list has no text of its own, only a chosen item.
     async fn value(&self, n: &Node) -> Option<String> {
+        // A slider has a number instead of text.
+        if self.ask::<u32>(n, ACCESSIBLE, "GetRole", &()).await == Some(51) {
+            let v: OwnedValue = self.ask(n, "org.freedesktop.DBus.Properties", "Get", &("org.a11y.atspi.Value", "CurrentValue")).await?;
+            return f64::try_from(v).ok().map(|v| ((v * 1000.0).round() / 1000.0).to_string());
+        }
         let own = self.text(n, 200).await;
         if own.as_ref().is_some_and(|t| !hollow(t)) || self.ask::<u32>(n, ACCESSIBLE, "GetRole", &()).await != Some(11) {
             return own.filter(|t| !hollow(t));
@@ -262,7 +267,7 @@ impl Bus {
                 } else if let (Some(k), Some(r)) = (k.filter(|k| *k != "Text" || text), r.intersect(&area)) {
                     let mut e = describe(&f, k, shift);
                     e.rect = r;
-                    if matches!(k, "Edit" | "ComboBox") && !e.password {
+                    if matches!(k, "Edit" | "ComboBox" | "Slider") && !e.password {
                         fields.push((key.clone(), node.clone()));
                     }
                     all.insert(key.clone(), (e, node));
@@ -288,7 +293,7 @@ impl Bus {
         }
         if let Some(view) = page {
             away.sort_by(|a, b| a.0.cmp(&b.0));
-            let values = join_all(away.iter().map(|(_, e, n)| async move { if e.kind == "Edit" || e.kind == "ComboBox" { self.value(n).await } else { None } })).await;
+            let values = join_all(away.iter().map(|(_, e, n)| async move { if matches!(e.kind.as_str(), "Edit" | "ComboBox" | "Slider") { self.value(n).await } else { None } })).await;
             let rest = away.into_iter().zip(values).map(|((_, e, n), v)| (El { value: v.unwrap_or(e.value.clone()), ..e }, n)).collect();
             found.add_away(rest, view);
         }

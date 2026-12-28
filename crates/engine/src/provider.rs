@@ -348,8 +348,8 @@ pub fn sees(m: &Model) -> bool {
 /// Whether this kind of failure tends to be over in a few seconds.
 pub fn passing(e: &anyhow::Error) -> bool {
     let t = e.to_string();
-    // Waiting doesn't fill up an empty account.
-    if ["quota", "billing", "balance", "insufficient"].iter().any(|w| t.to_lowercase().contains(w)) {
+    // Waiting doesn't fill up an empty account, or one that's used up what it gets for the day.
+    if ["quota", "billing", "balance", "insufficient", "daily", "monthly"].iter().any(|w| t.to_lowercase().contains(w)) {
         return false;
     }
     ["Couldn't reach the model", "reply was cut off", "returned an error (5", "hit a rate or credit limit", "spent its whole reply thinking"].iter().any(|p| t.contains(p))
@@ -871,6 +871,7 @@ mod tests {
             ("The API key was refused (401)", false),
             ("NVIDIA says you've hit a rate or credit limit. (Too Many Requests)", true),
             ("OpenAI says you've hit a rate or credit limit. (insufficient_quota)", false),
+            ("NVIDIA says you've hit a rate or credit limit. (Per-user daily cap of $0.50 reached; resets at UTC midnight)", false),
         ] {
             assert_eq!(passing(&anyhow::anyhow!(e.to_string())), yes, "{e}");
         }

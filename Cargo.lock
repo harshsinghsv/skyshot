@@ -3925,7 +3925,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skyshot"
-version = "2.0.3"
+version = "3.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "skyshot-engine"
-version = "2.0.3"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3949,6 +3949,7 @@ dependencies = [
  "futures-util",
  "image",
  "keyring",
+ "libc",
  "nnnoiseless",
  "parking_lot",
  "reqwest",
@@ -3963,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "skyshot-installer"
-version = "2.0.3"
+version = "3.0.0"
 dependencies = [
  "fontdue",
  "tiny-skia",

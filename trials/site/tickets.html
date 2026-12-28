@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Tickets - Helpdesk</title><script src="common.js"></script>
+<main><h1>Open tickets</h1><div id="l"></div><div id="v"></div></main>
+<script>
+const T=[["Printer on floor 2","It works again since this morning, thank you."],["Laptop battery","Still dies after an hour."],["Login loop","I can log in now. All good."],["Shared drive","The folder is still missing."],["Slow wifi","No change so far, it is as slow as before."],["New keyboard","It arrived and works well, thanks."],["Calendar invites","They are still sent twice."],["Broken link","The link opens fine now."],["Projector","The picture was back for a day, but today it is gone again."],["Badge reader","My badge opens the door again."],["Phone headset","Nobody has got back to me yet."],["Payslip missing","I found it, so this is sorted."]].map((m,i)=>({i,m}));
+const solved=[];let left=T;
+function list(){v.innerHTML="";l.innerHTML="";left.forEach(x=>l.append(el("div",{className:"card"},el("button",{textContent:x.m[0],onclick:()=>open(x)}))))}
+function open(x){l.innerHTML="";v.innerHTML="";v.append(el("h2",{textContent:x.m[0]}),el("div",{className:"card",textContent:"Latest message: "+x.m[1]}),el("button",{textContent:"Back to tickets",onclick:list}),el("button",{textContent:"Mark as solved",onclick:()=>{solved.push(x.m[0]);report({solved});left=left.filter(y=>y!==x);list()}}))}
+list();
+</script>

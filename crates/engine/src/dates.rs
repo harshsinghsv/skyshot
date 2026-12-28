@@ -5,6 +5,75 @@ use crate::eyes::El;
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+/// "Monday 28 December 2026". A model has no clock: it guesses the year from what it was
+/// trained on, and then "tomorrow" and "how many years since 2021" come out wrong.
+pub fn today() -> String {
+    spelled(crate::sys::today())
+}
+
+fn spelled((y, m, d, week): (i32, u32, u32, u32)) -> String {
+    let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    format!("{} {d} {} {y}", days[week as usize % 7], months[(m as usize + 11) % 12])
+}
+
+/// How long the periods in `text` are, such as "Mar 2021 to now" in a CV. Models get this sum
+/// wrong even when they know today's date, and then a letter says "nearly five years".
+pub fn lengths(text: &str) -> Vec<String> {
+    let (y, m, ..) = crate::sys::today();
+    lengths_by(text, y * 12 + m as i32 - 1)
+}
+
+fn lengths_by(text: &str, now: i32) -> Vec<String> {
+    let mut words: Vec<(usize, &str)> = Vec::new();
+    for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        words.push((w.as_ptr() as usize - text.as_ptr() as usize, w));
+    }
+    // "Mar" and "March", but not "Marketing".
+    let month = |i: usize| {
+        let w = words.get(i)?.1.to_lowercase();
+        let full = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+        full.iter().position(|f| *f == w || w.len() == 3 && f.starts_with(&w) || *f == "september" && w == "sept").map(|n| n as i32)
+    };
+    let date = |i: usize| {
+        let y: i32 = words.get(i + 1)?.1.parse().ok().filter(|y| (1900..=2200).contains(y))?;
+        Some(y * 12 + month(i)?)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..words.len() {
+        let Some(from) = date(i) else { continue };
+        let (at, year) = words[i + 1];
+        let Some(next) = words.get(i + 2) else { break };
+        let dash = matches!(text[at + year.len()..next.0].trim(), "-" | "\u{2013}" | "\u{2014}");
+        let j = if matches!(next.1.to_lowercase().as_str(), "to" | "until" | "till") { i + 3 } else if dash { i + 2 } else { continue };
+        let Some(&(end, last)) = words.get(j) else { break };
+        let (to, stop) = if ["now", "present", "today", "current", "ongoing"].contains(&last.to_lowercase().as_str()) {
+            (now, end + last.len())
+        } else if let Some(d) = date(j) {
+            // Both months were worked: "Jan 2022 to Dec 2026" is five years.
+            (d + 1, words[j + 1].0 + words[j + 1].1.len())
+        } else {
+            continue;
+        };
+        if to <= from || date(j).is_some_and(|d| d < from) {
+            continue;
+        }
+        let (y, m) = ((to - from) / 12, (to - from) % 12);
+        let many = |n: i32, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+        let long = match (y, m) {
+            (0, m) => many(m, "month"),
+            (y, 0) => many(y, "year"),
+            (y, m) => format!("{} and {}, so more than {}", many(y, "year"), many(m, "month"), many(y, "year")),
+        };
+        let line = format!("\"{}\" is {long}", &text[words[i].0..stop]);
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out.truncate(12);
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Part {
     Day,
@@ -91,6 +160,31 @@ mod tests {
         assert_eq!(read("12/25/2027", false), Some((2027, 12, 25)));
         for t in ["5", "2027", "tomorrow", "Maya 7 2027 x", "7 13 27", "2027-13-01", "see you soon", "555-0169"] {
             assert_eq!(read(t, true), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn knows_what_day_it_is() {
+        assert_eq!(spelled((2026, 12, 28, 1)), "Monday 28 December 2026");
+        assert_eq!(spelled((2027, 1, 3, 0)), "Sunday 3 January 2027");
+        let (y, m, d, week) = crate::sys::today();
+        assert!(y >= 2026 && (1..=12).contains(&m) && (1..=31).contains(&d));
+        // The weekday has to belong to the date.
+        let (yy, mm) = if m < 3 { (y - 1, m + 12) } else { (y, m) };
+        let zeller = (d as i32 + 13 * (mm as i32 + 1) / 5 + yy + yy / 4 - yy / 100 + yy / 400) % 7;
+        assert_eq!(week as i32, (zeller + 6) % 7);
+    }
+
+    #[test]
+    fn works_out_how_long_it_was() {
+        let of = |t: &str| lengths_by(t, 2026 * 12 + 11);
+        assert_eq!(of("Brightpath, frontend developer, Mar 2021 to now. React"), ["\"Mar 2021 to now\" is 5 years and 9 months, so more than 5 years"]);
+        assert_eq!(of("Studio Nine, Jan 2019 to Feb 2021."), ["\"Jan 2019 to Feb 2021\" is 2 years and 2 months, so more than 2 years"]);
+        assert_eq!(of("full time, Jan 2022 to Dec 2026"), ["\"Jan 2022 to Dec 2026\" is 5 years"]);
+        assert_eq!(of("September 2026 \u{2013} Present"), ["\"September 2026 \u{2013} Present\" is 3 months"]);
+        assert_eq!(of("Dec 2024 - Nov 2026, Dec 2024 - Nov 2026"), ["\"Dec 2024 - Nov 2026\" is 2 years"]);
+        for t in ["Mar 2021. Jan 2023", "Marketing 2021 to now", "Mar 2021", "Mar 2021 to", "Mar 2021 -", "Mar 2023 to Jan 2021", "Mar 2021, now hiring", "\u{e9} may 2021 to \u{e9}"] {
+            assert!(of(t).is_empty(), "{t}");
         }
     }
 

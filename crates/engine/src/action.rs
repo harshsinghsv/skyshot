@@ -56,11 +56,27 @@ pub enum Action {
     Wait {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
+        /// Until this text is there, however long that takes: a download, an upload, a result.
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        until: Option<String>,
+        /// Until this text has gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gone: Option<String>,
+    },
+    /// Brings a slider to exactly this value.
+    Set { e: u32, to: f64 },
+    /// Opens these one after another and keeps what each of them says.
+    Read { e: Vec<u32> },
+    /// The same step for each of these: open or tick it, and then press the button `then`.
+    Each {
+        e: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        then: Option<String>,
     },
     /// Goes on only once this text is on screen.
     Expect { t: String },
     /// Asks for a screenshot.
-    #[serde(alias = "read", alias = "screenshot", alias = "see")]
+    #[serde(alias = "screenshot", alias = "see")]
     Look {},
     Ask { q: String },
     Done {
@@ -81,6 +97,13 @@ impl Action {
             Action::Plan { .. } | Action::Think { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
         )
     }
+}
+
+/// The number in "35", "35%" or "35.0 dB".
+pub fn number(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(s.len());
+    s[..end].parse().ok()
 }
 
 /// Finds complete top-level JSON objects in a token stream. Prose, code fences and
@@ -215,7 +238,7 @@ fn quote_names(src: &str) -> String {
 /// {"name":"click","e":13} or {"name":"click","arguments":{"e":13}}.
 fn read(mut v: Value) -> Result<Action, String> {
     const VERBS: &[&str] =
-        &["plan", "think", "click", "type", "key", "scroll", "drag", "open", "url", "switch", "wait", "expect", "look", "ask", "done", "fail"];
+        &["plan", "think", "click", "type", "key", "scroll", "drag", "open", "url", "switch", "wait", "expect", "look", "read", "each", "set", "ask", "done", "fail"];
     if let Some(o) = v.as_object_mut().filter(|o| !o.contains_key("a")) {
         let verb = o.get("name").and_then(Value::as_str).filter(|n| VERBS.contains(n)).map(String::from);
         if let Some(verb) = verb {
@@ -226,6 +249,24 @@ fn read(mut v: Value) -> Result<Action, String> {
                 }
             }
             o.insert("a".into(), verb.into());
+        }
+    }
+    // "35%" is 35.
+    if let Some(o) = v.as_object_mut().filter(|o| o.get("a").and_then(Value::as_str) == Some("set")) {
+        if let Some(n) = o.get("to").and_then(Value::as_str).and_then(number) {
+            o.insert("to".into(), n.into());
+        }
+    }
+    // One number instead of a list is fine. Reading nothing in particular means the screen.
+    if let Some(o) = v.as_object_mut().filter(|o| matches!(o.get("a").and_then(Value::as_str), Some("read" | "each"))) {
+        match o.get("e") {
+            Some(n @ Value::Number(_)) => {
+                let list = Value::Array(vec![n.clone()]);
+                o.insert("e".into(), list);
+            }
+            Some(Value::Array(l)) if !l.is_empty() => {}
+            _ if o["a"] == "read" => return Ok(Action::Look {}),
+            _ => {}
         }
     }
     serde_json::from_value(v).map_err(|e| e.to_string())
@@ -270,6 +311,19 @@ mod tests {
         let got = StreamParser::default().feed("{\"a\":\"think\",\"t\":\"It shows \"Reply sent\". Done.\"}\n{\"a\":\"done\",\"say\":\"ok\"}\n");
         assert!(matches!(&got[0], Ok(Action::Think { t }) if t.starts_with("It shows")), "{got:?}");
         assert!(matches!(&got[1], Ok(Action::Done { .. })), "{got:?}");
+    }
+
+    #[test]
+    fn takes_lists_of_things() {
+        let got = StreamParser::default().feed(r#"{"a":"read","e":[3,4]}{"a":"read"}{"a":"each","e":7,"then":"Archive"}{"a":"wait","for":"Download complete"}{"a":"set","e":5,"to":"35%"}"#);
+        let want = [
+            Action::Read { e: vec![3, 4] },
+            Action::Look {},
+            Action::Each { e: vec![7], then: Some("Archive".into()) },
+            Action::Wait { ms: None, until: Some("Download complete".into()), gone: None },
+            Action::Set { e: 5, to: 35.0 },
+        ];
+        assert_eq!(got, want.map(Ok));
     }
 
     #[test]
@@ -344,7 +398,7 @@ mod tests {
         assert_eq!(got[0], Ok(Action::Click { name: Some("Save".into()), e: None, x: None, y: None, b: None }));
         assert_eq!(got[1], Ok(Action::Expect { t: "Saved".into() }));
         assert_eq!(got[2], Ok(Action::Look {}));
-        assert_eq!(all(&[r#"{"a":"read","e":3}"#])[0], Ok(Action::Look {}));
+        assert_eq!(all(&[r#"{"a":"read"}"#])[0], Ok(Action::Look {}), "reading nothing in particular is looking");
         // The model reads its own lines back, so they stay as short as it wrote them.
         assert_eq!(serde_json::to_string(got[0].as_ref().unwrap()).unwrap(), r#"{"a":"click","name":"Save"}"#);
     }
@@ -357,7 +411,7 @@ mod tests {
     #[test]
     fn unwraps_action_lists_and_reports_bad_ones() {
         let got = all(&["{\"actions\":[{\"a\":\"wait\"},{\"a\":\"explode\"}]}"]);
-        assert_eq!(got[0], Ok(Action::Wait { ms: None }));
+        assert_eq!(got[0], Ok(Action::Wait { ms: None, until: None, gone: None }));
         assert!(got[1].is_err());
     }
 }

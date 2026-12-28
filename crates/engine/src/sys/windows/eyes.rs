@@ -37,6 +37,7 @@ const PROPS: &[UIProperty] = &[
     UIProperty::HasKeyboardFocus,
     UIProperty::IsPassword,
     UIProperty::ValueValue,
+    UIProperty::RangeValueValue,
     UIProperty::ToggleToggleState,
     UIProperty::SelectionItemIsSelected,
 ];
@@ -101,6 +102,15 @@ fn ticked(u: &UIElement) -> Option<String> {
     Some(if on { "on" } else { "off" }.into())
 }
 
+/// Where a slider stands, in apps that give it as a number only.
+fn slid(u: &UIElement) -> Option<String> {
+    if u.get_cached_control_type().ok()? != ControlType::Slider {
+        return None;
+    }
+    let v: f64 = (&u.get_cached_property_value(UIProperty::RangeValueValue).ok()?).try_into().ok()?;
+    Some(((v * 1000.0).round() / 1000.0).to_string())
+}
+
 fn describe(u: &UIElement) -> El {
     El {
         kind: u.get_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
@@ -135,7 +145,10 @@ fn snapshot(uia: &UIAutomation, roots: &[isize], area: Rect, text: bool, found: 
     let read = |u: &UIElement, r: Rect| El {
         kind: u.get_cached_control_type().map(|c| if c == ControlType::Image { "Text".into() } else { format!("{c:?}") }).unwrap_or_default(),
         name: u.get_cached_name().unwrap_or_default(),
-        value: ticked(u).unwrap_or_else(|| u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).unwrap_or_default()),
+        value: ticked(u)
+            .or_else(|| u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).ok().filter(|v| !v.is_empty()))
+            .or_else(|| slid(u))
+            .unwrap_or_default(),
         rect: r,
         focused: u.has_cached_keyboard_focus().unwrap_or(false),
         enabled: u.is_cached_enabled().unwrap_or(true),
