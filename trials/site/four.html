@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Four in a row</title><script src="common.js"></script>
+<main><h1>Four in a row</h1><p>You are red. Click a column to drop a disc. Get four in a line to win.</p><canvas id="c" width="560" height="520"></canvas></main>
+<script>
+const x=c.getContext("2d"),B=Array(42).fill(0);let msg="Your move",over=false;
+const drop=(k,p)=>{for(let r=5;r>=0;r--)if(!B[r*7+k]){B[r*7+k]=p;return r*7+k}return -1};
+const won=p=>{for(let r=0;r<6;r++)for(let k=0;k<7;k++)for(const[a,b]of[[0,1],[1,0],[1,1],[1,-1]]){let n=0;while(n<4&&r+a*n<6&&k+b*n<7&&k+b*n>=0&&B[(r+a*n)*7+k+b*n]===p)n++;if(n===4)return true}return false};
+const wins=p=>{for(let k=0;k<7;k++){const i=drop(k,p);if(i<0)continue;const w=won(p);B[i]=0;if(w)return k}return -1};
+function play(k){if(over||drop(k,1)<0)return;if(won(1)){msg="You win";over=true;return draw()}let m=wins(2);if(m<0&&B.filter(v=>v).length%4===1)m=wins(1);if(m<0)m=[1,5,0,6,2,4,3].find(j=>!B[j]);drop(m,2);if(won(2)){msg="You lose";over=true}draw()}
+function draw(){if(asText){document.querySelector("p").textContent="You are red. Click a column to drop a disc. Get four in a line to win. "+msg;board(document.getElementById("c")||document.getElementById("board"),7,60,[...Array(7)].map((_,k)=>["▼",`Drop in column ${k+1}`,"#cde",()=>play(k)]).concat(B.map((v,i)=>["",`Row ${(i/7|0)+1} column ${i%7+1}: ${["empty","red","yellow"][v]}`,["#fff","#d22","#fc3"][v]])));return report({four:msg,discs:B.filter(v=>v===1).length})}x.fillStyle="#1f5fbf";x.fillRect(0,40,560,480);x.fillStyle="#fff";x.fillRect(0,0,560,40);B.forEach((v,i)=>{x.fillStyle=["#fff","#d22","#fc3"][v];x.beginPath();x.arc(i%7*80+40,(i/7|0)*80+80,33,0,7);x.fill()});x.fillStyle="#111";x.font="22px sans-serif";x.fillText(msg,10,28);report({four:msg,discs:B.filter(v=>v===1).length})}
+c.onclick=e=>play(e.offsetX/80|0);draw();
+</script>

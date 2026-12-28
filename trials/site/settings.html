@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Settings - Display</title><script src="common.js"></script>
+<main><h1>Display and sound</h1>
+<label>Brightness <input type="range" id="brightness" min="0" max="100" value="80"></label>
+<label>Volume <input type="range" id="volume" min="0" max="100" step="5" value="60"></label>
+<label>Warmth <input type="range" id="warmth" min="2700" max="6500" step="100" value="6500"></label>
+<button id="save">Save settings</button><p id="ok"></p></main>
+<script>save.onclick=()=>{report({saved:{brightness:brightness.value,volume:volume.value,warmth:warmth.value}});ok.textContent="Settings saved"};</script>

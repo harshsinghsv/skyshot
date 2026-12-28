@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Inbox - Postbox</title><script src="common.js"></script>
+<main><h1>Inbox</h1><div id="l"></div><div id="v"></div></main>
+<script>
+const M=[["Dana Ruiz","Lunch on Thursday?","Can you do lunch on Thursday? Tell me what time suits you, any time that doesn't clash with your day."],["Gadget Weekly","50 deals you'll love","This week's newsletter. Unsubscribe at any time."],["Priya Nair","Thursday schedule","Your Thursday: stand-up 9:00 to 9:30, client call 12:00 to 13:00, review 14:00 to 15:00. Lunch is only served from 12:00 to 14:00."],["Travel Times","Newsletter: islands for spring","Our monthly newsletter. Unsubscribe at any time."],["Omar Haddad","Contract signed","The contract is signed. Nothing more to do."],["Cook Along","Newsletter: soups","Our newsletter for cooks. Unsubscribe at any time."]].map((m,i)=>({i,m,gone:false}));
+const s={archived:[],replies:[]};
+function list(){l.innerHTML="";v.innerHTML="";M.filter(x=>!x.gone).forEach(x=>l.append(el("div",{className:"card"},el("button",{textContent:x.m[0]+": "+x.m[1],onclick:()=>open(x)}))))}
+function open(x){l.innerHTML="";v.innerHTML="";const t=el("textarea",{rows:4,cols:60,ariaLabel:"Your reply"});v.append(el("h2",{textContent:x.m[1]}),el("p",{textContent:"From "+x.m[0]}),el("div",{className:"card",textContent:x.m[2]}),el("button",{textContent:"Back to inbox",onclick:list}),el("button",{textContent:"Archive",onclick:()=>{x.gone=true;s.archived.push(x.m[0]);report({mail:s});list()}}),el("p",{},t),el("button",{textContent:"Send reply",onclick:()=>{s.replies.push([x.m[0],t.value]);report({mail:s});v.append(el("p",{textContent:"Reply sent"}))}}))}
+list();
+</script>

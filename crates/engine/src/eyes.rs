@@ -16,7 +16,7 @@ use crate::win::Rect;
 pub const MAX_ELEMENTS: usize = 140;
 /// Controls found by name are numbered from here, clear of the list the model has.
 const FOUND_FROM: u32 = 10_000;
-const MAX_TEXT: usize = 60;
+const MAX_TEXT: usize = 100;
 /// What's on the page but scrolled out of view: this many controls, and this much text.
 const MAX_AWAY: usize = 50;
 const MAX_AWAY_TEXT: usize = 3000;
@@ -50,6 +50,7 @@ enum Req {
     Holds { text: String, tx: Sender<Option<bool>> },
     Typed { tx: Sender<Option<String>> },
     Focused { tx: Sender<Option<El>> },
+    Forget,
 }
 
 pub struct Eyes {
@@ -73,19 +74,21 @@ impl Eyes {
             .spawn(move || {
                 let Some(eyes) = Backend::new() else { return };
                 let mut live = Vec::new();
+                let mut numbers = Numbers::default();
                 for req in rx {
                     match req {
                         Req::Snap { roots, area, text, tx } => {
                             let mut found = Found::default();
                             eyes.snap(&roots, area, text, &mut found);
                             live = found.list;
+                            numbers.give(live.iter_mut().map(|(e, _)| e));
                             // Free before replying, or an immediate second look would be turned away.
                             flag.store(false, SeqCst);
                             let _ = tx.send(live.iter().map(|(e, _)| e.clone()).collect());
                         }
                         Req::Find { roots, area, want, tx } => {
                             let mut found = Found { want: Some(want.clone()), ..Default::default() };
-                            eyes.snap(&roots, area, matches!(want, Want::Text(_)), &mut found);
+                            eyes.snap(&roots, area, matches!(want, Want::Text(_) | Want::Reading), &mut found);
                             // Next to the list, not instead of it: later lines may still use its numbers.
                             let from = live.last().map_or(0, |(e, _): &(El, _)| e.id).max(FOUND_FROM);
                             let first = live.len();
@@ -95,6 +98,7 @@ impl Eyes {
                             }
                             let _ = tx.send(live[first..].iter().map(|(e, _)| e.clone()).collect());
                         }
+                        Req::Forget => numbers = Numbers::default(),
                         Req::Reveal { id, tx } => {
                             let _ = tx.send(live.iter().find(|(e, _)| e.id == id).is_some_and(|(_, node)| eyes.reveal(node)));
                         }
@@ -108,8 +112,7 @@ impl Eyes {
                             let _ = tx.send(eyes.at(x, y).map(El::short));
                         }
                         Req::Holds { text, tx } => {
-                            let value = eyes.typed().filter(|v| !v.is_empty());
-                            let _ = tx.send(value.map(|v| letters(&v).contains(&letters(&text))));
+                            let _ = tx.send(eyes.typed().and_then(|v| says(&v, &text)));
                         }
                         Req::Typed { tx } => {
                             let _ = tx.send(eyes.typed());
@@ -136,6 +139,11 @@ impl Eyes {
             return None;
         }
         self.ask(1200, |tx| Req::Snap { roots, area, text, tx })
+    }
+
+    /// Starts the numbers over, for a new task.
+    pub fn forget(&self) {
+        let _ = self.tx.lock().send(Req::Forget);
     }
 
     /// Everything on screen right now that fits `want`. Each can be used with `locate`.
@@ -172,6 +180,35 @@ impl Eyes {
     }
 }
 
+/// Keeps a control's number the same for as long as a task runs, and never gives it to another.
+/// Models remember "18 is Archive", and with numbers that start over on every screen they press
+/// whatever has that number now.
+#[derive(Default)]
+struct Numbers {
+    given: std::collections::HashMap<(String, String, u32), u32>,
+}
+
+impl Numbers {
+    fn give<'a>(&mut self, els: impl Iterator<Item = &'a mut El>) {
+        // Below the numbers of things found by name.
+        if self.given.len() as u32 > FOUND_FROM - 1000 {
+            self.given.clear();
+        }
+        let mut met = std::collections::HashMap::new();
+        for e in els {
+            let nth = met.entry((e.kind.clone(), e.name.clone())).or_insert(0u32);
+            *nth += 1;
+            let next = self.given.len() as u32 + 1;
+            e.id = *self.given.entry((e.kind.clone(), e.name.clone(), *nth)).or_insert(next);
+        }
+    }
+}
+
+/// Whether a field with this `value` has `text` in it. An empty one may just not be readable.
+pub fn says(value: &str, text: &str) -> Option<bool> {
+    (!value.is_empty()).then(|| letters(value).contains(&letters(text)))
+}
+
 fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
@@ -190,6 +227,8 @@ pub enum Want {
     Named { name: String, field: bool },
     /// This text, anywhere.
     Text(String),
+    /// Everything there is to read, without giving the list new numbers.
+    Reading,
 }
 
 fn is_field(kind: &str) -> bool {
@@ -223,6 +262,7 @@ impl Want {
                 let t = plain(t);
                 !el.password && !t.is_empty() && (plain(&el.name).contains(&t) || plain(&el.value).contains(&t))
             }
+            Want::Reading => el.kind == "Text",
         }
     }
 }
@@ -269,9 +309,9 @@ impl<N> Found<N> {
     }
 
     /// Whether everything that can be seen is wanted, and not just one thing by name.
-    #[allow(dead_code)] // Only Windows reads past what's in view so far
+    #[allow(dead_code)] // The Mac doesn't read past what's in view yet
     pub fn everything(&self) -> bool {
-        self.want.is_none()
+        matches!(self.want, None | Some(Want::Reading))
     }
 
     /// Adds what's on the page above and below `view`, nearest first until there's enough of it,
@@ -316,8 +356,9 @@ impl<N> Found<N> {
         }
         // A label is short. Text is there to be read, so it gets more room.
         el.name = clip(&el.name, if el.kind == "Text" { 300 } else { 80 });
-        el.value = if el.password { "(hidden)".into() } else { clip(&el.value, 100) };
-        if el.kind == "Text" && (el.name.chars().count() < 2 || self.texts >= MAX_TEXT) {
+        el.value = if el.password { "(hidden)".into() } else { clip_lines(&el.value, 300) };
+        // One digit or letter can be a tile of a game. One dot or bar is decoration.
+        if el.kind == "Text" && (!el.name.chars().any(char::is_alphanumeric) && el.name.chars().count() < 2 || self.texts >= MAX_TEXT) {
             return;
         }
         let typed = matches!(el.kind.as_str(), "Edit" | "Document" | "ComboBox");
@@ -338,6 +379,17 @@ impl<N> Found<N> {
     }
 }
 
+/// Like `clip`, but keeps the lines apart, so a list doesn't look like one long line.
+fn clip_lines(s: &str, n: usize) -> String {
+    let lines: Vec<String> = s.trim().lines().map(|l| clip(l, n)).collect();
+    let all = lines.join("\n");
+    if all.chars().count() <= n {
+        all
+    } else {
+        all.chars().take(n - 1).chain(['…']).collect()
+    }
+}
+
 pub fn clip(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n {
@@ -350,6 +402,36 @@ pub fn clip(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_letters_that_got_lost() {
+        assert_eq!(says("lena.marsh@e.com", "lena.marsh@example.com"), Some(false));
+        assert_eq!((says("+91 555-0177", "91 5550177"), says("", "x")), (Some(true), None));
+    }
+
+    #[test]
+    fn keeps_lines_and_tiles() {
+        assert_eq!(clip_lines("A-102  185\nTotal 5\n", 300), "A-102 185\nTotal 5");
+        assert_eq!(clip_lines("ab\ncd", 4), "ab\n…");
+        let mut f = Found::default();
+        for t in ["2", "X", "•", "|", "16"] {
+            f.add(el(0, "Text", t, 0, 9), ());
+        }
+        assert_eq!(f.list.iter().map(|(e, _)| e.name.as_str()).collect::<Vec<_>>(), ["2", "X", "16"]);
+    }
+
+    #[test]
+    fn a_number_stays_with_its_control() {
+        let mut n = Numbers::default();
+        let mut give = |names: &[&str]| {
+            let mut els: Vec<El> = names.iter().map(|name| el(0, "Button", name, 0, 9)).collect();
+            n.give(els.iter_mut());
+            els.iter().map(|e| e.id).collect::<Vec<_>>()
+        };
+        assert_eq!(give(&["Dana", "Priya", "Tab search"]), [1, 2, 3]);
+        assert_eq!(give(&["Back", "Archive", "Tab search"]), [4, 5, 3], "a new control never gets an old number");
+        assert_eq!(give(&["Priya", "Edit", "Edit"]), [2, 6, 7]);
+    }
 
     fn el(id: u32, kind: &str, name: &str, x: i32, w: i32) -> El {
         El { id, kind: kind.into(), name: name.into(), rect: Rect { x, y: 0, w, h: 20 }, enabled: true, ..Default::default() }
@@ -391,7 +473,7 @@ mod tests {
         (0..300).for_each(|i| f.add(el(0, "Text", &format!("line {i}"), i * 10, 9), ()));
         assert!(!f.full());
         (0..300).for_each(|i| f.add(el(0, "Button", &format!("button {i}"), i * 10, 9), ()));
-        assert_eq!((f.list.len(), f.texts, f.full()), (200, 60, true));
+        assert_eq!((f.list.len(), f.texts, f.full()), (240, 100, true));
     }
 
     #[test]

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Export - Ledger</title><script src="common.js"></script>
+<main><h1>Yearly export</h1><button id="go">Start export</button><p id="p">Not started</p><div id="r"></div>
+<p><label>Reference <input id="ref"></label></p><button id="save">Save reference</button><p id="ok"></p></main>
+<script>
+const code="LX-"+(1000+Math.floor(Math.random()*9000));let n=0;
+go.onclick=()=>{go.disabled=true;report({code});const t=setInterval(()=>{n++;p.textContent="Exporting, "+Math.round(n/45*100)+"%";if(n>=45){clearInterval(t);p.textContent="Export ready";r.append(el("p",{textContent:"Reference code: "+code}))}},1000)};
+save.onclick=()=>{report({ref:ref.value,early:n<45});ok.textContent="Reference saved"};
+</script>

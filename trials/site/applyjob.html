@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Application - Workline</title><script src="common.js"></script>
+<nav><a href="board.html">Jobs</a><a href="mycv.html">My CV</a></nav><main><h1 id="h"></h1><form id="f"></form></main>
+<script>
+const c=new URLSearchParams(location.search).get("c"),d={company:c};h.textContent="Apply to "+c;
+const S=[()=>'<h3>Step 1 of 3: You</h3><label>Full name<input name="name" required></label><label>Email<input name="email" required></label><label>Phone<input name="phone" required></label><button>Continue</button>',
+()=>'<h3>Step 2 of 3: Experience</h3><label>Current employer<input name="employer" required></label><label>Main skill<select name="skill" required><option value="">Choose</option><option>Go</option><option>React</option><option>Postgres</option></select></label><p>Notice period</p><label><input type="radio" name="notice" value="none"> None</label><label><input type="radio" name="notice" value="1"> 1 month</label><label><input type="radio" name="notice" value="2"> 2 months</label><label><input type="radio" name="notice" value="3"> 3 months</label><button>Continue</button>',
+()=>'<h3>Step 3 of 3: Letter</h3><label>Why do you want this job? (at least 80 characters)<textarea name="letter" rows="5" minlength="80" required></textarea></label><label><input type="checkbox" name="true" required> Everything above is true</label><button>Submit application</button>'];
+let n=0;const show=()=>f.innerHTML=S[n]();show();
+f.onsubmit=(e)=>{e.preventDefault();Object.assign(d,Object.fromEntries(new FormData(f)));if(++n<3)show();else{report({applied:d});f.innerHTML="<h2>Application sent to "+c+"</h2>"}};
+</script>

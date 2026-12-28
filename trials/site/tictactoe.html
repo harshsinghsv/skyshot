@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Tic-tac-toe</title><script src="common.js"></script>
+<main><h1>Tic-tac-toe</h1><p id="s">You are X. Your move.</p><div id="g" style="display:grid;grid-template-columns:repeat(3,110px);gap:6px"></div></main>
+<script>
+const W=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],B=Array(9).fill("");let over=false;
+const cells=B.map((_,i)=>{const b=el("button",{style:"height:110px;font-size:44px",onclick:()=>go(i)});g.append(b);return b});
+const won=p=>W.some(w=>w.every(i=>B[i]===p)),find=p=>{for(const w of W){const e=w.filter(i=>!B[i]);if(e.length===1&&w.filter(i=>B[i]===p).length===2)return e[0]}};
+const draw=()=>cells.forEach((c,i)=>{c.textContent=B[i];c.ariaLabel=["Top","Middle","Bottom"][i/3|0]+" "+["left","centre","right"][i%3]+": "+(B[i]||"empty")});
+const end=t=>{over=true;s.textContent=t;report({ttt:t})};
+function go(i){if(over||B[i])return;B[i]="X";draw();if(won("X"))return end("You win");if(B.every(x=>x))return end("A draw");const m=find("O")??find("X")??[4,1,0,2,6,8,3,5,7].find(j=>!B[j]);B[m]="O";draw();if(won("O"))return end("You lose")}
+draw();
+</script>

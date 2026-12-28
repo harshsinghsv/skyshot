@@ -55,8 +55,24 @@ pub const PRESETS: &[Preset] = &[
     p("custom", "Custom endpoint", Wire::OpenAi, "", "", "", ""),
 ];
 
-/// Models that did best in SkyShot's own test, `examples/models.rs`: quick, and right.
-pub const TESTED: &[(&str, &str)] = &[("nvidia", "thinkingmachines/inkling-2-mini")];
+/// Free models that can stand in for each other on the same key while one is overrun, best first.
+/// NVIDIA's are shared by everyone, and at times one refuses every request for minutes. Smaller
+/// ones were quicker to get, but in tests they applied for the wrong job and closed the browser.
+const STAND_INS: &[(&str, &[&str])] = &[(
+    "nvidia",
+    &["nvidia/nemotron-3.5-super-vl-120b-a12b", "thinkingmachines/inkling-2-mini"],
+)];
+
+/// The chosen model, and then the ones that can stand in for it.
+pub fn with_stand_ins(m: &Model) -> Vec<Model> {
+    let others = STAND_INS.iter().filter(|(p, _)| *p == m.provider && m.base.contains("nvidia.com")).flat_map(|(_, names)| names.iter());
+    let others = others.filter(|n| **n != m.name).map(|n| Model { name: n.to_string(), ..m.clone() });
+    std::iter::once(m.clone()).chain(others).collect()
+}
+
+/// The model to suggest for a provider. NVIDIA's did best in SkyShot's own test, `examples/models.rs`:
+/// quick, and right. DeepSeek's hasn't been through it yet, but is the one its maker trained to use a computer.
+pub const SUGGESTED: &[(&str, &str)] = &[("nvidia", "thinkingmachines/inkling-2-mini"), ("deepseek", "deepseek-flash")];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
@@ -222,7 +238,7 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
             }
             let mut b = json!({"model": m.name, "messages": list, "stream": true});
             if !q.no_max {
-                b[if q.old_max_tokens { "max_tokens" } else { "max_completion_tokens" }] = json!(8192);
+                b[if q.old_max_tokens || m.provider == "deepseek" { "max_tokens" } else { "max_completion_tokens" }] = json!(8192);
             }
             if let Some(e) = effort {
                 b["reasoning_effort"] = e.clone();
@@ -306,6 +322,14 @@ fn explain(status: u16, raw: &str, m: &Model) -> anyhow::Error {
 const PICTURE_REST: Duration = Duration::from_secs(20);
 const LONGEST_REST: Duration = Duration::from_secs(300);
 
+/// How long to go easy on a service after it said there were too many requests.
+const CROWDED: Duration = Duration::from_secs(60);
+
+fn crowded() -> &'static Mutex<Option<Instant>> {
+    static T: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
 /// Models that failed on a picture they could do without: since when, and for how long to rest.
 fn picture_trouble() -> &'static Mutex<HashMap<String, (Instant, Duration)>> {
     static T: OnceLock<Mutex<HashMap<String, (Instant, Duration)>>> = OnceLock::new();
@@ -316,10 +340,74 @@ fn picture_trouble() -> &'static Mutex<HashMap<String, (Instant, Duration)>> {
 pub fn sees(m: &Model) -> bool {
     let id = format!("{}|{}", m.provider, m.name);
     let text_only = quirks().lock().iter().any(|(k, q)| q.no_images && k.strip_prefix(&id).is_some_and(|r| r.starts_with('|')));
+    // DeepSeek documents this one as text only, so there's no need to find out by failing.
+    let text_only = text_only || m.name == "deepseek-v4-pro";
     !text_only && picture_trouble().lock().get(&id).is_none_or(|(since, rest)| since.elapsed() >= *rest)
 }
 
-/// Streams the reply's text into `tx`. Dropping the receiver cancels the request.
+/// Whether this kind of failure tends to be over in a few seconds.
+pub fn passing(e: &anyhow::Error) -> bool {
+    let t = e.to_string();
+    // Waiting doesn't fill up an empty account, or one that's used up what it gets for the day.
+    if ["quota", "billing", "balance", "insufficient", "daily", "monthly"].iter().any(|w| t.to_lowercase().contains(w)) {
+        return false;
+    }
+    ["Couldn't reach the model", "reply was cut off", "returned an error (5", "hit a rate or credit limit", "spent its whole reply thinking"].iter().any(|p| t.contains(p))
+}
+
+/// Whether the service said there were too many requests. Its count starts over every minute.
+pub fn too_many(e: &anyhow::Error) -> bool {
+    e.to_string().contains("hit a rate or credit limit")
+}
+
+/// Like `stream`, but when nothing has come for `patience`, asks a second time beside it and
+/// goes with whichever starts to answer first. Services that share their machines sometimes
+/// leave one request hanging while they answer the next one at once.
+pub async fn stream_surely(m: &Model, system: &str, msgs: &[Msg], effort: Effort, patience: Duration, tx: Sender<String>) -> Result<()> {
+    let ((t1, mut r1), (t2, mut r2)) = (tokio::sync::mpsc::channel(256), tokio::sync::mpsc::channel(256));
+    // Asking twice only makes it worse when there were too many requests already.
+    let patience = if crowded().lock().is_some_and(|t| t.elapsed() < CROWDED) { patience * 5 } else { patience };
+    let a = stream(m, system, msgs, effort, t1);
+    let b = async {
+        tokio::time::sleep(patience).await;
+        stream(m, system, msgs, effort, t2).await
+    };
+    tokio::pin!(a, b);
+    let t0 = Instant::now();
+    let (mut won, mut end_a, mut end_b): (u8, Option<Result<()>>, Option<Result<()>>) = (0, None, None);
+    loop {
+        let text = tokio::select! {
+            biased;
+            Some(t) = r1.recv(), if won != 2 => { won = 1; t }
+            Some(t) = r2.recv(), if won != 1 => { won = 2; t }
+            r = &mut a, if end_a.is_none() && won != 2 => {
+                // An answer that came before the second try is the answer.
+                if won == 0 && (r.is_ok() || t0.elapsed() < patience) && r1.is_empty() {
+                    return r;
+                }
+                end_a = Some(r);
+                continue;
+            }
+            r = &mut b, if end_b.is_none() && won != 1 => { end_b = Some(r); continue }
+            else => return if won == 2 { end_b } else { end_a }.unwrap_or(Ok(())),
+        };
+        if tx.send(text).await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// Whether this piece of a reply is the model thinking.
+fn thinks(wire: Wire, v: &Value) -> bool {
+    let has = |v: &Value| v.as_str().is_some_and(|t| !t.is_empty());
+    match wire {
+        Wire::OpenAi => ["reasoning_content", "reasoning"].iter().any(|k| has(&v["choices"][0]["delta"][*k])),
+        Wire::Anthropic => v["delta"]["type"] == "thinking_delta" || v["content_block"]["type"] == "thinking",
+        Wire::Gemini => v["candidates"][0]["content"]["parts"][0]["thought"] == true,
+    }
+}
+
+/// Streams the reply's text into `tx`, and an empty piece as long as the model thinks. Dropping the receiver cancels the request.
 pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: Sender<String>) -> Result<()> {
     let options = effort_options(m.wire, &m.name, effort);
     let qkey = format!("{}|{}|{:?}", m.provider, m.name, effort);
@@ -356,12 +444,22 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
             if resp.status().is_success() {
                 break resp;
             }
+            if status == 429 {
+                *crowded().lock() = Some(Instant::now());
+            }
             let wait = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
             let raw = resp.text().await.unwrap_or_default();
             // A short queue is worth waiting out. A long one is worth telling the user about.
             if let (429, Some(s @ 0..=8), true) = (status, wait, transient < 2) {
                 transient += 1;
                 tokio::time::sleep(Duration::from_millis(s * 1000 + 200)).await;
+                continue;
+            }
+            // Crowded services refuse at random, within a moment, and take the next one. An empty
+            // account refuses everything.
+            if status == 429 && wait.is_none() && transient < 2 && passing(&explain(status, &raw, m)) {
+                transient += 1;
+                tokio::time::sleep(Duration::from_millis(400 * transient)).await;
                 continue;
             }
             // It may be only the picture they can't handle, so go on without it at once instead
@@ -431,6 +529,10 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                     continue 'attempt;
                 }
                 full |= out_of_room(m.wire, &v);
+                // Nothing to read, but it's a sign that this one is at work.
+                if !sent && thinks(m.wire, &v) && tx.send(String::new()).await.is_err() {
+                    return Ok(());
+                }
                 if let Some(text) = delta(m, &v)? {
                     sent |= !text.is_empty();
                     if !text.is_empty() && tx.send(text).await.is_err() {
@@ -635,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_hanging_request_is_overtaken() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
         let run = |times: [u64; 2], fails: [bool; 2]| {
             let n = std::cell::Cell::new(0);
             let r = rt.block_on(overtake(Duration::from_millis(20), || {
@@ -713,6 +815,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn asks_beside_a_request_that_hangs() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // The first one is taken and never answered.
+            let (hangs, _) = l.accept().await.unwrap();
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            s.write_all(reply("200 OK", "", HELLO).as_bytes()).await.unwrap();
+            hangs
+        });
+        let m = Model { provider: "custom".into(), wire: Wire::OpenAi, base, key: String::new(), name: "t-hang".into() };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let msg = [Msg { role: Role::User, text: "hi".into(), image: None }];
+        let ask = stream_surely(&m, "s", &msg, Effort::Instant, Duration::from_millis(100), tx);
+        tokio::time::timeout(Duration::from_secs(5), ask).await.expect("it waited for the one that hangs").unwrap();
+        assert_eq!(rx.recv().await.as_deref(), Some("hello"));
+        assert_eq!(rx.recv().await, None, "only one of the two answers counts");
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn shows_that_it_is_thinking() {
+        let body = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n".to_string() + HELLO;
+        let (base, server) = serve(vec![reply("200 OK", "", &body)]).await;
+        let m = Model { provider: "custom".into(), wire: Wire::OpenAi, base, key: String::new(), name: "t-think".into() };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        stream(&m, "s", &[Msg { role: Role::User, text: "hi".into(), image: None }], Effort::Instant, tx).await.unwrap();
+        assert_eq!((rx.recv().await.as_deref(), rx.recv().await.as_deref()), (Some(""), Some("hello")));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tries_again_at_once_when_it_is_crowded() {
+        let no = || reply("429 Too Many Requests", "", "{\"title\":\"Too Many Requests\"}");
+        assert_eq!(talk("t-crowd", vec![no(), no(), reply("200 OK", "", HELLO)]).await.0.unwrap(), "hello");
+        let broke = reply("429 Too Many Requests", "", "{\"error\":\"insufficient_quota\"}");
+        assert_eq!(talk("t-broke", vec![broke]).await.1.len(), 1);
+    }
+
+    #[test]
+    fn has_stand_ins_only_where_they_share_the_key() {
+        let m = |provider: &str, base: &str| Model { provider: provider.into(), wire: Wire::OpenAi, base: base.into(), key: "k".into(), name: "thinkingmachines/inkling-2-mini".into() };
+        let team = with_stand_ins(&m("nvidia", "https://integrate.api.nvidia.com/v1"));
+        assert!(team.len() == 2 && team[0].name.contains("inkling") && team[1..].iter().all(|t| !t.name.contains("inkling") && t.key == "k"));
+        assert_eq!((with_stand_ins(&m("nvidia", "https://my.own/v1")).len(), with_stand_ins(&m("openai", "https://api.openai.com/v1")).len()), (1, 1));
+    }
+
+    #[test]
+    fn knows_what_passes() {
+        for (e, yes) in [
+            ("Couldn't reach the model. Check your internet connection", true),
+            ("NVIDIA returned an error (503): overloaded", true),
+            ("The API key was refused (401)", false),
+            ("NVIDIA says you've hit a rate or credit limit. (Too Many Requests)", true),
+            ("OpenAI says you've hit a rate or credit limit. (insufficient_quota)", false),
+            ("NVIDIA says you've hit a rate or credit limit. (Per-user daily cap of $0.50 reached; resets at UTC midnight)", false),
+        ] {
+            assert_eq!(passing(&anyhow::anyhow!(e.to_string())), yes, "{e}");
+        }
+    }
+
+    #[tokio::test]
     async fn never_repeats_a_reply_that_had_started() {
         let half = format!("HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{HELLO}");
         let (r, seen) = talk("t-half", vec![half]).await;
@@ -733,6 +898,21 @@ mod tests {
         let (r, seen) = talk("t-max", vec![no, reply("200 OK", "", HELLO)]).await;
         assert_eq!(r.unwrap(), "hello");
         assert!(seen[0].contains("8192") && !seen[1].contains("8192"));
+    }
+
+    #[test]
+    fn speaks_deepseeks_dialect() {
+        let m = |name: &str| Model { provider: "deepseek".into(), wire: Wire::OpenAi, base: "https://api.deepseek.com/v1".into(), key: "k".into(), name: name.into() };
+        let flash = m("deepseek-flash");
+        let msg = [Msg { role: Role::User, text: "hi".into(), image: Some("AAAA".into()) }];
+        let b = body(&flash, "s", &msg, effort_options(flash.wire, &flash.name, Effort::Instant).first(), Quirks::default());
+        // Without this it thinks for a long time before every step.
+        assert_eq!(b["reasoning_effort"], "none");
+        assert!(b["max_tokens"].is_number() && b["max_completion_tokens"].is_null());
+        assert!(b["messages"][1]["content"][1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+        assert!(sees(&flash) && !sees(&m("deepseek-v4-pro")));
+        // An empty account doesn't fill up by asking again.
+        assert!(!passing(&explain(402, r#"{"error":{"message":"Insufficient Balance"}}"#, &flash)));
     }
 
     #[tokio::test]

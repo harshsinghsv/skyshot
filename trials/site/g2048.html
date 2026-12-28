@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>2048</title><script src="common.js"></script>
+<main><h1>2048</h1><p>Slide the tiles with the arrow keys. Equal tiles join.</p><canvas id="c" width="480" height="480"></canvas></main>
+<script>
+const x=c.getContext("2d");let B=Array(16).fill(0),r=7,score=0,moves=0,over=false;const rnd=()=>(r=r*16807%2147483647)/2147483647;
+const add=()=>{const e=B.map((v,i)=>v?-1:i).filter(i=>i>=0);if(e.length)B[e[rnd()*e.length|0]]=rnd()<.9?2:4};
+const C={0:"#cdc1b4",2:"#eee4da",4:"#ede0c8",8:"#f2b179",16:"#f59563",32:"#f67c5f",64:"#f65e3b",128:"#edcf72",256:"#edcc61",512:"#edc850"};
+function draw(){if(asText){board(document.getElementById("c")||document.getElementById("board"),4,90,B.map((v,i)=>[v||"","",C[v]||"#999"]));return report({best:Math.max(...B),moves,over})}B.forEach((v,i)=>{x.fillStyle=C[v]||"#3c3a32";x.fillRect(i%4*120+5,(i/4|0)*120+5,110,110);if(v){x.fillStyle=v>4?"#fff":"#555";x.font="bold 44px sans-serif";x.textAlign="center";x.fillText(v,i%4*120+60,(i/4|0)*120+76)}});if(over){x.fillStyle="#000a";x.fillRect(0,200,480,80);x.fillStyle="#fff";x.fillText("Game over",240,255)}report({best:Math.max(...B),moves,over})}
+const slide=(b,k)=>{const o=[...b];for(let n=0;n<4;n++){const ix=[0,1,2,3].map(j=>({ArrowLeft:n*4+j,ArrowRight:n*4+3-j,ArrowUp:j*4+n,ArrowDown:(3-j)*4+n})[k]);const l=ix.map(i=>o[i]).filter(v=>v),m=[];while(l.length)m.push(l[0]===l[1]?l.shift()+l.shift():l.shift());ix.forEach((i,j)=>o[i]=m[j]||0)}return o};
+onkeydown=e=>{if(!e.key.startsWith("Arrow")||over)return;e.preventDefault();const n=slide(B,e.key);if(n.some((v,i)=>v!==B[i])){B=n;moves++;add()}over=["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].every(k=>slide(B,k).every((v,i)=>v===B[i]));draw()};add();add();draw();
+</script>

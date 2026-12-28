@@ -1,5 +1,38 @@
 # Changelog
 
+## [Unreleased]
+
+## [3.0.0] - 2026-12-29
+
+This version is about everyday work: email, forms, lists and settings, done right and with fewer trips to the model.
+
+### Faster everyday work
+- It reads several emails, tickets or files in one go, and comes back to the list each time.
+- When several items need the same step, it does that step for all of them in one go. Each click still goes through the same safety checks.
+- It waits by itself until something is finished, such as an export or a download, without asking the model over and over.
+- It sets sliders to the exact number you ask for.
+- It looks at pictures of the screen only when the text on it isn't enough.
+
+### More reliable
+- Fixed: on a form you had filled in before, the browser's list of earlier entries could make an answer land in the wrong box. SkyShot now checks that the cursor is in the right box, and that the text arrived there.
+- It knows today's date, and works out by itself how long "Mar 2021 to now" is. Before, letters could state the wrong number of years.
+- It keeps its own record of which button it pressed for which item, and goes by that before it says it's done. Models sometimes remember doing things they didn't.
+- Before it sends, orders or applies for something, the model has to go through the task and every box on the screen, and its answers from earlier pages of a form.
+- It archives or deletes an item only after saying by name that you meant it. If it can't say so, or hasn't read something the task depends on, it asks you.
+- It opens and reads all the choices before it picks one, and doesn't fill in names, numbers or addresses it hasn't read anywhere.
+- When a drop-down list doesn't have the option it wants, it's told what the list does have.
+- It reads back what it typed more carefully. A web page could swallow a few letters without SkyShot noticing.
+- When a model hangs, SkyShot asks again instead of waiting a minute. When the service is crowded, it keeps trying, and on NVIDIA another free model stands in.
+- When your daily allowance at a service is used up, it stops and tells you, instead of trying again.
+- It understands replies with small mistakes in them, such as a missing quote. Longer tasks get more steps.
+
+### DeepSeek
+- DeepSeek works from the start: add a key and SkyShot picks `deepseek-flash`, the DeepSeek model trained to use a computer.
+
+### Good to know
+- On a Linux test desktop, with DeepSeek V4.1 Flash and made-up pages, the final rounds of email, support tickets, a three-page job form and choosing between CVs were right five times out of five each. It hasn't been put through these tasks on real websites, or on Windows and macOS.
+- Those runs used DeepSeek through another service. DeepSeek's own service was set up from its documentation and hasn't been tried with a real key yet.
+
 ## [2.0.3] - 2026-12-27
 
 - You no longer need to say "SkyShot". Turn on the microphone and talk. Your model tells requests from other talk in the room, so what is said near the microphone goes to it as text. For a noisy room, turn on **Only listen for "SkyShot"** in Settings.

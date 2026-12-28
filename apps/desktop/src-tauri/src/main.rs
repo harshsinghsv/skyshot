@@ -38,7 +38,7 @@ struct Shown {
 struct Snapshot {
     config: Config,
     presets: &'static [Preset],
-    /// The model to suggest, for providers whose models have been tested.
+    /// The model to suggest, for providers where one stands out.
     tested: BTreeMap<&'static str, &'static str>,
     connected: BTreeMap<&'static str, bool>,
     hotkey: &'static str,
@@ -139,7 +139,7 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
     let c = engine.config();
     Snapshot {
         presets: PRESETS,
-        tested: provider::TESTED.iter().copied().collect(),
+        tested: provider::SUGGESTED.iter().copied().collect(),
         connected: PRESETS.iter().map(|p| (p.id, p.local || !config::key(p.id).is_empty())).collect(),
         hotkey: "Ctrl Shift Space",
         key_store: sys::KEY_STORE,

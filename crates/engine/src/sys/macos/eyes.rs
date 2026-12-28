@@ -209,6 +209,8 @@ fn kind(n: &Node) -> Option<&'static str> {
         "AXSlider" => "Slider",
         "AXIncrementor" => "Spinner",
         "AXStaticText" | "AXHeading" => "Text",
+        // A picture with a label says something: the squares of a board often are one each.
+        "AXImage" if !n.title.trim().is_empty() => "Text",
         _ => return None,
     })
 }

@@ -37,6 +37,9 @@ const PROPS: &[UIProperty] = &[
     UIProperty::HasKeyboardFocus,
     UIProperty::IsPassword,
     UIProperty::ValueValue,
+    UIProperty::RangeValueValue,
+    UIProperty::ToggleToggleState,
+    UIProperty::SelectionItemIsSelected,
 ];
 
 /// Reading past what's in view takes as long as the page is big. Finding what's in view already
@@ -86,6 +89,28 @@ fn rect(r: &uiautomation::types::Rect) -> Rect {
     Rect { x: r.get_left(), y: r.get_top(), w: r.get_width(), h: r.get_height() }
 }
 
+/// Whether a box is ticked or a choice made. Without it, a model ticks a box and then unticks it.
+fn ticked(u: &UIElement) -> Option<String> {
+    let on = match u.get_cached_control_type().ok()? {
+        ControlType::CheckBox => {
+            let state: i32 = (&u.get_cached_property_value(UIProperty::ToggleToggleState).ok()?).try_into().ok()?;
+            state == 1
+        }
+        ControlType::RadioButton => (&u.get_cached_property_value(UIProperty::SelectionItemIsSelected).ok()?).try_into().ok()?,
+        _ => return None,
+    };
+    Some(if on { "on" } else { "off" }.into())
+}
+
+/// Where a slider stands, in apps that give it as a number only.
+fn slid(u: &UIElement) -> Option<String> {
+    if u.get_cached_control_type().ok()? != ControlType::Slider {
+        return None;
+    }
+    let v: f64 = (&u.get_cached_property_value(UIProperty::RangeValueValue).ok()?).try_into().ok()?;
+    Some(((v * 1000.0).round() / 1000.0).to_string())
+}
+
 fn describe(u: &UIElement) -> El {
     El {
         kind: u.get_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
@@ -110,14 +135,20 @@ fn snapshot(uia: &UIAutomation, roots: &[isize], area: Rect, text: bool, found: 
         kinds = uia.create_or_condition(kinds, of_kind(*k)?)?;
     }
     if text {
-        kinds = uia.create_or_condition(kinds, of_kind(ControlType::Text)?)?;
+        // A picture with a label says something: the squares of a board often are one each.
+        for k in [ControlType::Text, ControlType::Image] {
+            kinds = uia.create_or_condition(kinds, of_kind(k)?)?;
+        }
     }
     let shown = |off: bool| uia.create_property_condition(UIProperty::IsOffscreen, Variant::from(off), None);
     let cond = uia.create_and_condition(shown(false)?, kinds.clone())?;
     let read = |u: &UIElement, r: Rect| El {
-        kind: u.get_cached_control_type().map(|c| format!("{c:?}")).unwrap_or_default(),
+        kind: u.get_cached_control_type().map(|c| if c == ControlType::Image { "Text".into() } else { format!("{c:?}") }).unwrap_or_default(),
         name: u.get_cached_name().unwrap_or_default(),
-        value: u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).unwrap_or_default(),
+        value: ticked(u)
+            .or_else(|| u.get_cached_property_value(UIProperty::ValueValue).and_then(|v| v.get_string()).ok().filter(|v| !v.is_empty()))
+            .or_else(|| slid(u))
+            .unwrap_or_default(),
         rect: r,
         focused: u.has_cached_keyboard_focus().unwrap_or(false),
         enabled: u.is_cached_enabled().unwrap_or(true),

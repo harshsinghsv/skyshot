@@ -1,5 +1,5 @@
 //! Does one task from the command line and says what happened. For benchmarks such as SkyBench.
-//! Nobody is there to answer questions, so a question or a request for approval ends it.
+//! Nobody is there to answer questions, so a question ends it, and so does a request for approval unless APPROVE is set.
 //!
 //!     cargo run --release -p skyshot-engine --example task -- nvidia model-name "the task"
 //!
@@ -35,7 +35,7 @@ async fn main() {
             Event::Action { label, ok, .. } => println!("{at:6.1}s {} {label}", if ok { " " } else { "x" }),
             Event::Approval { question } => {
                 println!("{at:6.1}s asked for approval: {question}");
-                engine.approve(false);
+                engine.approve(std::env::var_os("APPROVE").is_some());
             }
             Event::Error { message } => println!("{at:6.1}s {message}"),
             Event::Finished { status, message, actions, .. } => {
