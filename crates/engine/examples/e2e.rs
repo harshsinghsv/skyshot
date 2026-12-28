@@ -328,13 +328,20 @@ async fn main() {
     }
     b.check("one go is quicker", took[1] < took[0], format!("({:?} instead of {:?})", took[1], took[0]));
 
-    // A name that isn't there ends the plan, and the next look comes with a picture.
-    // One miss is told in words, which is quicker. A second one needs a look.
+    // A name that isn't there ends the plan.
+    // One miss is told in words, which is quicker. A second one needs a look,
+    // and so does whatever is asked after that.
     let from = seen.lock().len();
     let t = b.start("press the missing one").await;
     let (s, m) = b.finish().await;
     let pictures: Vec<_> = seen.lock()[from..].iter().map(|(_, r)| image(r)).collect();
-    b.check("sends a picture once a name is missing twice", s == "done" && m == "checked" && pictures == [false, false, true], format!("({s}: {m}, pictures {pictures:?}, {:?})", t.elapsed()));
+    b.check("sends a picture once a name is missing twice", s == "done" && m == "checked" && pictures.len() > 2 && pictures.iter().enumerate().all(|(i, p)| *p == (i > 1)), format!("({s}: {m}, pictures {pictures:?}, {:?})", t.elapsed()));
+
+    for (_, r) in &seen.lock()[from + 2..] {
+        let c = &r["messages"].as_array().unwrap().last().unwrap()["content"];
+        let text = c.as_str().or(c[0]["text"].as_str()).unwrap_or("");
+        println!("    after that, effort {}: {}", r["reasoning_effort"], text.chars().take(200).collect::<String>().replace('\n', " | "));
+    }
 
     // The safety rules see the control itself, however it was asked for.
     b.start("wipe it by name").await;
