@@ -32,6 +32,8 @@ pub struct Gate {
     speaking: AtomicBool,
     epoch: AtomicU64,
     last_user: AtomicU64,
+    /// Ignore physical mouse movement until this timestamp (e.g. right after clicking Allow).
+    ignore_mouse_until: AtomicU64,
 }
 
 impl Gate {
@@ -77,6 +79,15 @@ impl Gate {
     }
     pub fn user_input(&self) {
         self.last_user.store(now_ms(), SeqCst);
+    }
+    /// Suppress physical mouse takeover detection for `ms` milliseconds (used after approval clicks).
+    pub fn grace_mouse(&self, ms: u64) {
+        self.last_user.store(0, SeqCst);
+        self.ignore_mouse_until.store(now_ms().saturating_add(ms), SeqCst);
+    }
+    pub fn in_mouse_grace(&self) -> bool {
+        let until = self.ignore_mouse_until.load(SeqCst);
+        until != 0 && now_ms() < until
     }
     pub fn yielding(&self) -> bool {
         let t = self.last_user.load(SeqCst);

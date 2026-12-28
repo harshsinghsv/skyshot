@@ -209,6 +209,8 @@ impl Engine {
     }
 
     pub fn approve(&self, yes: bool) {
+        // Clicking Allow/Don't in our own card shouldn't trigger mouse-takeover yield.
+        self.0.gate.grace_mouse(650);
         if let Some(tx) = self.0.approval.lock().take() {
             let _ = tx.send(yes);
         }
@@ -898,6 +900,7 @@ impl Engine {
                     return (String::new(), Flow::End("stopped", format!("Left it alone: {label}")));
                 }
                 // The user just clicked Allow; that wasn't them taking over.
+                self.0.gate.grace_mouse(650);
                 self.0.gate.set_paused(false);
                 // The yes was for that window and that control, wherever things are by now.
                 let (me, want) = (self.clone(), here.as_ref().map(|w| w.hwnd));

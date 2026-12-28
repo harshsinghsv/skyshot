@@ -8,7 +8,7 @@ use crate::gate::{now_ms, Gate};
 use crate::{sys, win};
 
 /// Pixels of real mouse travel within the window below that count as "I've got it".
-const TRAVEL: i32 = 60;
+const TRAVEL: i32 = 90;
 const TRAVEL_WINDOW_MS: u64 = 300;
 
 struct State {
@@ -74,6 +74,11 @@ pub(crate) fn mouse(at: (i32, i32), moved: bool, ours: bool) {
     // the first tiny movement of the next one look like a grab for the mouse.
     let step = t.step(at);
     let Some(s) = STATE.get().filter(|s| s.gate.armed() && !ours) else { return };
+    if s.gate.in_mouse_grace() {
+        t.travel = 0;
+        t.since = now_ms();
+        return;
+    }
     if moved {
         let now = now_ms();
         if now - t.since > TRAVEL_WINDOW_MS {
