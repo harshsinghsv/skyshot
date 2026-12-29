@@ -20,6 +20,8 @@ const ATTRS: [&str; 11] = [
 pub struct Backend {
     system: Cf,
     attrs: Cf,
+    /// The apps that were asked to describe what's in their windows.
+    woken: std::cell::RefCell<std::collections::HashSet<u32>>,
 }
 
 /// What a control is inside of.
@@ -47,7 +49,21 @@ impl Backend {
     pub fn new() -> Option<Self> {
         let system = Cf(unsafe { AXUIElementCreateSystemWide() });
         unsafe { AXUIElementSetMessagingTimeout(system.0, 0.4) };
-        Some(Self { system, attrs: Cf::array(&ATTRS.map(Cf::str)) })
+        Some(Self { system, attrs: Cf::array(&ATTRS.map(Cf::str)), woken: Default::default() })
+    }
+
+    /// Electron and Chromium only build their tree when asked, and it takes them a few seconds.
+    /// Once is enough: each time Chrome is asked again, it starts waiting from the beginning.
+    pub fn wake(&self, w: &crate::win::Win) {
+        if !self.woken.borrow_mut().insert(w.pid) {
+            return;
+        }
+        let app = Cf(unsafe { AXUIElementCreateApplication(w.pid as i32) });
+        unsafe { AXUIElementSetMessagingTimeout(app.0, 0.4) };
+        app.set("AXManualAccessibility");
+        if crate::apps::is_browser(&w.process) {
+            app.set("AXEnhancedUserInterface");
+        }
     }
 
     fn read(&self, el: &Cf) -> Option<Node> {
@@ -82,11 +98,7 @@ impl Backend {
             let Some(w) = win::info(root) else { continue };
             let app = Cf(unsafe { AXUIElementCreateApplication(w.pid as i32) });
             unsafe { AXUIElementSetMessagingTimeout(app.0, 0.4) };
-            // Electron and Chromium only build their tree when asked.
-            app.set("AXManualAccessibility");
-            if crate::apps::is_browser(&w.process) {
-                app.set("AXEnhancedUserInterface");
-            }
+            self.wake(&w);
             let mut stack = Vec::new();
             if let Some(focus) = app.attr("AXFocusedWindow").or_else(|| app.attr("AXMainWindow")) {
                 stack.push((focus, area, In::Nothing, false));
@@ -182,10 +194,10 @@ impl Backend {
         let Some(kind) = kind(n).filter(|k| *k != "Text" || text && inside != In::Named) else { return (None, inside) };
         let mut e = describe(n, kind);
         // A row or a link is often named only by the text inside it.
-        if e.name.is_empty() && !matches!(kind, "Edit" | "ComboBox") {
+        if e.name.is_empty() && !matches!(kind, "Edit" | "ComboBox" | "Document") {
             e.name = self.label(&n.children, 2);
         }
-        let named = !e.name.is_empty() && kind != "ListItem";
+        let named = !e.name.is_empty() && !matches!(kind, "ListItem" | "Document");
         (Some(e), if named { In::Named } else { In::Nothing })
     }
 
@@ -296,6 +308,7 @@ fn kind(n: &Node) -> Option<&'static str> {
         "AXTextField" | "AXTextArea" => "Edit",
         "AXPopUpButton" | "AXComboBox" => "ComboBox",
         "AXLink" => "Hyperlink",
+        "AXWebArea" => "Document",
         "AXCheckBox" => "CheckBox",
         "AXRadioButton" if n.subrole == "AXTabButton" => "TabItem",
         "AXRadioButton" => "RadioButton",

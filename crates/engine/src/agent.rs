@@ -272,6 +272,9 @@ impl Engine {
             if sys::permitted() {
                 let area = win::display_of(win::foreground_hwnd());
                 let _ = capture::shot(area, SHOT_WIDTH);
+                if let Some(w) = working_window() {
+                    me.0.eyes.wake(w);
+                }
                 me.0.eyes.focused();
             }
         });

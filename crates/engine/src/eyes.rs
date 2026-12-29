@@ -92,7 +92,10 @@ pub fn astray_cells(want: &[(String, String)], els: &[El]) -> Vec<String> {
 /// The cells of a spreadsheet, a row at a time, as far as anything is written in it. `None` if
 /// this isn't one.
 pub fn sheet(els: &[El]) -> Option<Vec<&[El]>> {
-    let all: Vec<&[El]> = rows(els).into_iter().filter_map(|r| r.iter().position(has_place).map(|i| &r[i..])).filter(|r| r.len() > 1).collect();
+    // Q1 and Q2 next to each other are quarters or questions. A1 has B1 beside it.
+    let row = |e: &El| e.name.trim_start_matches(|c: char| c.is_ascii_uppercase()).to_string();
+    let starts = |r: &[El]| r.windows(2).position(|p| p.iter().all(has_place) && row(&p[0]) == row(&p[1]));
+    let all: Vec<&[El]> = rows(els).into_iter().filter_map(|r| starts(r).map(|i| &r[i..])).filter(|r| r.len() > 1).collect();
     let wide = all.iter().filter_map(|r| r.iter().rposition(|e| !e.value.is_empty())).max().map_or(0, |i| i + 1);
     (!all.is_empty()).then(|| all.iter().map(|r| &r[..wide.min(r.len())]).filter(|r| r.iter().any(|e| !e.value.is_empty())).collect())
 }
@@ -138,6 +141,7 @@ enum Req {
     Typed { tx: Sender<Option<String>> },
     Focused { tx: Sender<Option<El>> },
     Forget,
+    Wake(crate::win::Win),
 }
 
 pub struct Eyes {
@@ -186,6 +190,11 @@ impl Eyes {
                             let _ = tx.send(live[first..].iter().map(|(e, _)| e.clone()).collect());
                         }
                         Req::Forget => numbers = Numbers::default(),
+                        #[cfg(target_os = "macos")]
+                        Req::Wake(w) => eyes.wake(&w),
+                        // Everywhere else apps don't have to be asked one by one.
+                        #[cfg(not(target_os = "macos"))]
+                        Req::Wake(w) => drop(w),
                         Req::Reveal { id, tx } => {
                             let _ = tx.send(live.iter().find(|(e, _)| e.id == id).is_some_and(|(_, node)| eyes.reveal(node)));
                         }
@@ -231,6 +240,11 @@ impl Eyes {
     /// Starts the numbers over, for a new task.
     pub fn forget(&self) {
         let _ = self.tx.lock().send(Req::Forget);
+    }
+
+    /// Has the app get ready to be read, so that it's done by the time there's something to do.
+    pub fn wake(&self, w: crate::win::Win) {
+        let _ = self.tx.lock().send(Req::Wake(w));
     }
 
     /// Everything on screen right now that fits `want`. Each can be used with `locate`.
@@ -548,6 +562,13 @@ mod tests {
         let els = [cell("Z9", "Ana Torres"), cell("AA9", "10.0"), cell("AA10", "7"), cell("AA11", "01-Feb")];
         assert_eq!(astray_cells(&want, &els), ["Z9 has \"Ana Torres\", not \"Ana\""]);
         assert_eq!(astray_cells(&at(&[("Z9", "007"), ("AA9", "x")]), &[cell("Z9", "7"), cell("AA9", "")]), ["AA9 has \"\", not \"x\""]);
+    }
+
+    #[test]
+    fn quarters_are_not_a_spreadsheet() {
+        let row = |y: i32, names: &[&str]| names.iter().enumerate().map(|(x, n)| El { kind: "DataItem".into(), name: n.to_string(), rect: Rect { x: x as i32 * 90, y, w: 80, h: 30 }, ..Default::default() }).collect::<Vec<_>>();
+        assert!(sheet(&[row(0, &["Student", "Q1", "Q2", "Q3"]), row(40, &["Ana", "B", "D", "A"])].concat()).is_none());
+        assert!(sheet(&row(0, &["1", "A1", "B1", "C1"])).is_some());
     }
 
     #[test]
