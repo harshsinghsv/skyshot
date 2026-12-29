@@ -54,6 +54,8 @@ struct Snapshot {
     speech_here: bool,
     /// How big a download that is, in MB.
     speech_size: u64,
+    /// A task that was cut off when SkyShot closed.
+    unfinished: Option<String>,
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -156,6 +158,7 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
         speech_size: local::MEGABYTES,
         voice_by: if c.hears_here() { local::ID.into() } else { c.speech().ok().and_then(|l| l.into_iter().next()).map(|m| m.provider).unwrap_or_default() },
         account: chatgpt::account(),
+        unfinished: engine.unfinished(),
         config: c,
     }
 }
@@ -226,6 +229,12 @@ async fn disconnect(provider: String) -> Res<()> {
 #[tauri::command]
 fn submit(engine: State<Engine>, text: String) {
     engine.submit(&text);
+}
+
+/// Goes on with the task that was cut off, or drops it.
+#[tauri::command]
+fn pick_up(engine: State<Engine>, yes: bool) {
+    engine.pick_up(yes);
 }
 
 #[tauri::command]
@@ -432,7 +441,7 @@ fn main() {
         )
         .manage(Mutex::new(Shown { size: (160.0, 112.0), spot: None }))
         .invoke_handler(tauri::generate_handler![
-            snapshot, save_config, connect, sign_in, sign_in_cancel, disconnect, submit, stop, pause, approve, voice, forget, steering, fit, hide, key_page, speech_get, speech_cancel, speech_remove, update_check,
+            snapshot, save_config, connect, sign_in, sign_in_cancel, disconnect, submit, pick_up, stop, pause, approve, voice, forget, steering, fit, hide, key_page, speech_get, speech_cancel, speech_remove, update_check,
             update_install
         ])
         .setup(|app| {

@@ -50,9 +50,12 @@ impl Default for Config {
     }
 }
 
+pub fn dir() -> PathBuf {
+    std::env::var_os("SKYSHOT_CONFIG_DIR").map_or_else(crate::sys::settings_dir, PathBuf::from)
+}
+
 fn path() -> PathBuf {
-    let base = std::env::var_os("SKYSHOT_CONFIG_DIR").map(PathBuf::from);
-    base.unwrap_or_else(crate::sys::settings_dir).join("settings.json")
+    dir().join("settings.json")
 }
 
 /// Runs `f` on a key's slot in the system's own key store. On its own thread, because the

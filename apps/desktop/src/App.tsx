@@ -90,6 +90,7 @@ export default function App() {
             setPicker(false);
             setToast("");
             setSeen(false);
+            setSnap((s) => s && { ...s, unfinished: null });
             break;
           case "state":
             setState(e.state);
@@ -191,7 +192,12 @@ export default function App() {
     return () => clearTimeout(t);
   }, [ended, task]);
 
-  const mode = ask ? "ask" : panel ? "panel" : open ? "card" : "pill";
+  const cut = !running && !ask && !panel ? snap?.unfinished : null;
+  const pickUp = (yes: boolean) => {
+    setSnap((s) => s && { ...s, unfinished: null });
+    api.pickUp(yes);
+  };
+  const mode = ask || cut ? "ask" : panel ? "panel" : open ? "card" : "pill";
 
   // Clicking elsewhere puts an unused card away.
   useEffect(() => {
@@ -271,7 +277,17 @@ export default function App() {
     : `${snap.hotkey} opens SkyShot`;
 
   let content;
-  if (mode === "ask") {
+  if (cut) {
+    content = (
+      <div className="ask-in" role="alertdialog" aria-label="Unfinished task" data-tauri-drag-region>
+        <p>SkyShot closed in the middle of this:{"\n"}“{cut}”</p>
+        <div>
+          <button className="btn" onClick={() => pickUp(false)}>Drop it</button>
+          <button className="btn primary" onClick={() => pickUp(true)}>Go on</button>
+        </div>
+      </div>
+    );
+  } else if (mode === "ask") {
     content = (
       <div className="ask-in" role="alertdialog" aria-label="Approval needed" data-tauri-drag-region>
         <p>{ask}{micOn && !snap.config.name_only && <small>Click, or say “SkyShot, yes”</small>}</p>

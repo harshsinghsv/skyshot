@@ -50,7 +50,7 @@ Prefer to keep screenshots off? SkyShot can work from a list of buttons and fiel
 
 Before sending an email, making a payment, deleting a file or running a terminal command, SkyShot checks for your approval.
 
-Keep an eye on important tasks. An unfamiliar button label can slip past the check.
+Keep an eye on important tasks. An unfamiliar button label can slip past the check. If SkyShot closes in the middle of a task, it offers to go on from there when you open it again.
 
 [Read about safety](#safety-and-privacy)
 

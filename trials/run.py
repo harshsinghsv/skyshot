@@ -154,6 +154,24 @@ def call(path, data=None):
         return json.load(r)
 
 
+def crash(command, f, log, until):
+    """Kills SkyShot in the middle: after so many steps, or the moment a page reports something."""
+    when = os.environ["CRASH"]
+    p = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT)
+    while p.poll() is None and time.time() < until:
+        try:
+            steps = len(re.findall(r"^ *[\d.]+s   \S", log.read_text(errors="replace"), re.M))
+        except OSError:  # a shared folder can't always be read while it's written to
+            steps = 0
+        if call("/state") if when == "report" else steps >= int(when):
+            break
+        time.sleep(0.01)
+    p.kill()
+    p.wait()
+    f.write("\nKILLED\n")
+    f.flush()
+
+
 def one(model, name, out, turn):
     page, limit, ask, judge = TASKS[name]
     call("/reset", b"{}")
@@ -164,7 +182,10 @@ def one(model, name, out, turn):
     t = time.time()
     with log.open("w") as f:
         try:
-            code = subprocess.run([TASK, "nvidia", model, ask], stdout=f, stderr=subprocess.STDOUT, timeout=limit * float(os.environ.get("PATIENCE") or 1)).returncode
+            until = t + limit * float(os.environ.get("PATIENCE") or 1)
+            if os.environ.get("CRASH"):
+                crash([TASK, "nvidia", model, ask], f, log, until)
+            code = subprocess.run([TASK, "nvidia", model, ask], stdout=f, stderr=subprocess.STDOUT, timeout=max(1, until - time.time()), env={**os.environ, "PICK_UP": "1"} if os.environ.get("CRASH") else None).returncode
         except subprocess.TimeoutExpired:
             code = "out of time"
     took = time.time() - t

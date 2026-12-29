@@ -28,6 +28,11 @@ fn id(screen: &str, needle: &str) -> u32 {
 /// What the scripted model says, as (delay before it in ms, text).
 fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
     let line = |ms, v: Value| (ms, format!("{v}\n"));
+    // After something that can't be taken back it's shown the screen once more. It has to answer
+    // that by reading, not by doing it again.
+    if user.contains("you said done before seeing") {
+        return vec![line(0, json!({"a":"done","say":"The status says so."}))];
+    }
     let name = id(user, "Edit \"Name\"");
     if user.contains("THE USER JUST SAID: write banana") {
         return vec![line(0, json!({"a":"type","e":name,"t":"banana","clear":true})), line(0, json!({"a":"done","say":"Changed it to banana."}))];
@@ -105,6 +110,11 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
         }
         let late = user.contains("halfway");
         return vec![line(if late { 0 } else { 2500 }, json!({"a":"think","t":"Writing it."})), line(if late { 2500 } else { 0 }, json!({"a":"type","t":"lost"})), line(0, json!({"a":"done","say":"wrongly claimed"}))];
+    }
+    // By its place alone, which has to be right on any monitor.
+    if user.contains("press the place") {
+        let at = user.lines().find(|l| l.contains("Button \"Greet\"")).and_then(|l| l.rsplit_once('@')?.1.split([',', ' ']).map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>()).unwrap_or(vec![0.0, 0.0]);
+        return vec![line(0, json!({"a":"click","x":at[0],"y":at[1],"what":"Greet button"})), line(0, json!({"a":"done","say":"Pressed."}))];
     }
     if user.contains("wipe it by name") {
         return vec![line(0, json!({"a":"click","name":"Delete"})), line(0, json!({"a":"done","say":"Wiped."}))];
@@ -192,6 +202,27 @@ fn quit(code: i32) -> ! {
         let _ = app.kill();
     }
     std::process::exit(code)
+}
+
+/// Makes one wide screen into two monitors, and puts the test window on the second.
+#[cfg(target_os = "linux")]
+fn two_monitors(target: isize, other: isize) -> Option<()> {
+    use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _};
+    use x11rb::{connection::Connection, wrapper::ConnectionExt as _};
+    let (c, n) = x11rb::connect(None).ok()?;
+    let s = &c.setup().roots[n];
+    let (root, half, h) = (s.root, s.width_in_pixels / 2, s.height_in_pixels);
+    let outputs = c.randr_get_screen_resources(root).ok()?.reply().ok()?.outputs;
+    for (name, x, outputs) in [("left", 0, outputs), ("right", half as i16, vec![])] {
+        let name = c.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom;
+        let m = MonitorInfo { name, primary: x == 0, automatic: false, x, y: 0, width: half, height: h, width_in_millimeters: 300, height_in_millimeters: 200, outputs };
+        c.randr_set_monitor(root, m).ok()?.check().ok()?;
+    }
+    for (w, x) in [(target, half as i32 + 200), (other, 100)] {
+        c.configure_window(w as u32, &ConfigureWindowAux::new().x(x).y(120)).ok()?;
+    }
+    c.sync().ok()
 }
 
 struct Bench {
@@ -287,6 +318,21 @@ async fn main() {
         quit(1);
     }
 
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("TWO_MONITORS").is_some() {
+        if two_monitors(target, other).is_none() {
+            println!("Couldn't make two monitors.");
+            quit(1);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let (a, b) = (win::display_of(target), win::display_of(other));
+        println!("the test window is on {a:?}, the other one on {b:?}");
+        if a.x == 0 || a == b {
+            println!("The windows aren't on two monitors.");
+            quit(1);
+        }
+    }
+
     let mut cfg = Config { provider: "custom".into(), ..Default::default() };
     cfg.bases.insert("custom".into(), base);
     cfg.models.insert("custom".into(), "scripted".into());
@@ -367,6 +413,11 @@ async fn main() {
     b.start("sign in by name").await;
     let (s, m) = b.finish().await;
     b.check("won't type into a password field by name", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
+
+    b.start("press the place").await;
+    let (s, m) = b.finish().await;
+    let st = b.control("Text", "Status").name;
+    b.check("clicks a place by its position", s == "done" && st.contains("Greet"), format!("({s}: {m}, {st:?})"));
 
     // What was meant for one window must never land in another.
     for goal in ["write lost at once", "write lost halfway"] {
