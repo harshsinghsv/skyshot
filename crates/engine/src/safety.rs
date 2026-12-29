@@ -45,6 +45,20 @@ const UNLESS_ASKED: &[&[&str]] = &[
     &["install", "instalar", "installer", "installieren", "安装", "インストール", "설치"],
 ];
 
+/// What a user says when they want something sent, besides the words on a button.
+const SENDING: &[&str] = &["send", "tell", "text", "message", "reply", "respond", "answer", "email", "mail", "write to", "dm", "post", "comment", "ask", "say", "saying", "know"];
+
+/// Buttons that only answer a question. What they do is in the question.
+const ANSWERS: &[&str] = &[
+    "ok", "okay", "yes", "yeah", "confirm", "continue", "proceed", "i understand", "sí", "sim", "oui", "ja", "да", "evet", "हाँ", "हां", "نعم", "是", "确定",
+    "確定", "确认", "確認", "はい", "확인", "예", "continuar", "continuer", "weiter", "confirmar", "confirmer", "bestätigen", "conferma",
+];
+
+/// In a question, these mean something is about to be gone.
+const LOSES: &[&str] = &["replace", "overwrite", "will be lost", "lose", "ersetzen", "überschreiben", "reemplazar", "sobrescribir", "remplacer", "écraser", "覆盖", "替换", "上書き"];
+
+const BINS: &[&str] = &["trash", "recycle bin", "bin", "papierkorb", "corbeille", "papelera", "lixeira", "cestino", "回收站", "ゴミ箱", "휴지통"];
+
 /// Fields that take money or identity details. The user has to see what goes in.
 const SENSITIVE: &[&str] = &[
     "card number", "credit card", "debit card", "cvv", "cvc", "security code", "expiry date", "iban", "account number",
@@ -71,12 +85,8 @@ fn is_terminal(w: &Win) -> bool {
     w.class == "ConsoleWindowClass" || TERMINALS.contains(&w.process.as_str()) || TERMINALS.contains(&w.class.to_lowercase().as_str())
 }
 
-fn has_phrase(text: &str, phrase: &str) -> bool {
-    // Chinese, Japanese and Korean don't put spaces between a word and its neighbours.
-    if phrase.chars().any(|c| c >= '\u{1100}') {
-        return text.contains(phrase);
-    }
-    let words = |s: &str| {
+/// The words of a text in lower case, with one space around each.
+fn words(s: &str) -> String {
         let mut out = String::from(" ");
         let mut last = ' ';
         for c in s.chars() {
@@ -94,8 +104,64 @@ fn has_phrase(text: &str, phrase: &str) -> bool {
             last = c;
         }
         format!(" {} ", out.split_whitespace().collect::<Vec<_>>().join(" "))
-    };
-    words(text).contains(&words(phrase))
+}
+
+/// Chinese, Japanese and Korean don't put spaces between a word and its neighbours.
+fn unspaced(phrase: &str) -> bool {
+    phrase.chars().any(|c| c >= '\u{1100}')
+}
+
+fn has_phrase(text: &str, phrase: &str) -> bool {
+    if unspaced(phrase) { text.contains(phrase) } else { words(text).contains(&words(phrase)) }
+}
+
+fn has_any(text: &str, list: &[&str]) -> bool {
+    list.iter().any(|w| has_phrase(text, w))
+}
+
+/// Whether the user asked for one of these. "Don't delete anything" has the word in it, but is
+/// the opposite of a yes, and what they said last counts.
+fn wanted(said: &str, list: &[&str]) -> bool {
+    const NOT: &[&str] = &["dont", "not", "never", "without", "cannot", "cant", "nicht", "kein", "keine", "ne", "não", "nunca", "sin", "sans", "ohne", "non", "не", "मत", "mat", "لا"];
+    const NOT_AFTER: &[&str] = &["nicht", "pas", "मत", "mat"];
+    let said = words(&said.replace([',', '.', ';', ':', '!', '?', '\n', '，', '。', '！', '？', '、'], " | ").replace('|', " zzstop ")).replace(" but ", " zzstop ").replace(" instead ", " zzstop ");
+    let mut last = None;
+    for clause in said.split(" zzstop ") {
+        let clause = format!(" {} ", clause.trim());
+        for w in list {
+            if unspaced(w) {
+                if clause.contains(w) {
+                    last = Some(!["不要", "别", "別", "勿", "ないで", "지 마"].iter().any(|n| clause.contains(n)));
+                }
+                continue;
+            }
+            let w = words(w);
+            let Some(at) = clause.rfind(&w) else { continue };
+            let before = clause[..at].split_whitespace().rev().take(4).any(|x| NOT.contains(&x));
+            let after = clause[at + w.len()..].split_whitespace().take(2).any(|x| NOT_AFTER.contains(&x));
+            // A plain yes next to a no in one breath isn't clear, so the no wins.
+            let yes = !before && !after;
+            last = Some(yes);
+            if !yes {
+                break;
+            }
+        }
+    }
+    last == Some(true)
+}
+
+/// "Read the message" isn't "message Ana".
+fn asked_to_send(said: &str) -> bool {
+    let mut before = "";
+    let verbs: Vec<&str> = said
+        .split_inclusive(char::is_whitespace)
+        .filter(|w| {
+            let thing = matches!(before.to_lowercase().as_str(), "the" | "a" | "an" | "my" | "his" | "her" | "their" | "this" | "that" | "last" | "new" | "any" | "every" | "all");
+            before = w.trim();
+            !thing || has_phrase(w, "send")
+        })
+        .collect();
+    wanted(&verbs.concat(), SENDING)
 }
 
 /// Whether pressing something with this name needs a yes.
@@ -104,8 +170,41 @@ fn risky(name: &str, said: &str) -> bool {
     if name.split_whitespace().count() > 6 || name.chars().count() > 60 {
         return false;
     }
-    ALWAYS.iter().any(|w| has_phrase(name, w))
-        || UNLESS_ASKED.iter().any(|row| row.iter().any(|w| has_phrase(name, w)) && !row.iter().any(|w| has_phrase(said, w)))
+    means(name, said)
+}
+
+fn means(text: &str, said: &str) -> bool {
+    has_any(text, ALWAYS) || UNLESS_ASKED.iter().any(|row| has_any(text, row) && !wanted(said, row))
+}
+
+/// Whether this button only answers a question that stands next to it.
+pub fn answers(name: &str) -> bool {
+    name.split_whitespace().count() <= 4 && has_any(name, ANSWERS)
+}
+
+/// A question about something that can't be taken back, such as "Delete 3 files?".
+pub fn asks_to_lose(text: &str) -> bool {
+    let grave = text.contains(['?', '？', '؟']) || has_any(text, &["permanently", "undone", "are you sure", "endgültig", "irreversible", "definitivamente", "définitivement"]);
+    grave && (has_any(text, ALWAYS) || has_any(text, LOSES) || UNLESS_ASKED.iter().any(|row| has_any(text, row)))
+}
+
+/// Whether what's in this field stays between the user and the page.
+pub fn sensitive(name: &str) -> bool {
+    has_any(name, SENSITIVE)
+}
+
+/// A box where Enter sends what's written: a chat, a comment, a reply.
+fn sends_on_enter(e: &El) -> bool {
+    matches!(e.kind.as_str(), "Edit" | "Document" | "ComboBox")
+        && e.name.split_whitespace().count() <= 8
+        && has_any(&e.name, &["message", "reply", "comment", "chat", "mensaje", "mensagem", "nachricht", "commentaire", "messaggio", "сообщение", "消息", "メッセージ", "메시지"])
+        && !has_any(&e.name, &["search", "find", "filter", "body", "subject", "buscar", "suchen", "rechercher", "搜索", "検索"])
+}
+
+/// Whether the system has a name for what is there. A whole page or window doesn't say what's
+/// at one spot of it.
+pub fn nameless(target: Option<&El>) -> bool {
+    target.is_none_or(|e| e.name.trim().is_empty() || matches!(e.kind.as_str(), "Document" | "Window" | "Pane" | "Group" | "TitleBar"))
 }
 
 /// Text for the approval question. Characters that hide or reorder what follows are shown.
@@ -129,8 +228,14 @@ pub enum Verdict {
     Never(String),
 }
 
-/// `said` is everything the user themself typed or spoke in this run.
-pub fn check(action: &Action, target: Option<&El>, win: Option<&Win>, said: &str) -> Verdict {
+/// `said` is everything the user themself typed or spoke in this run. `about` is what else is
+/// known of the target, a line each: the question a button answers, or what the picture shows at
+/// a place without a name. It can only add a question, never take one away.
+pub fn check(action: &Action, target: Option<&El>, win: Option<&Win>, said: &str, about: &str) -> Verdict {
+    let sends = |t: &str| {
+        let e = target.filter(|e| sends_on_enter(e))?;
+        (!t.trim().is_empty() && !asked_to_send(said)).then(|| Verdict::Ask(format!("Send “{}” in “{}”?", plain(t.trim()), plain(&e.name))))
+    };
     match action {
         Action::Click { .. } => {
             let name = target.map(|e| e.name.as_str()).unwrap_or("");
@@ -138,8 +243,18 @@ pub fn check(action: &Action, target: Option<&El>, win: Option<&Win>, said: &str
             if format_disk || risky(name, said) {
                 return Verdict::Ask(format!("Click “{}”?", plain(name)));
             }
+            if answers(name) {
+                if let Some(q) = about.lines().find(|q| asks_to_lose(q) && (means(q, said) || has_any(q, LOSES) && !wanted(said, LOSES))) {
+                    return Verdict::Ask(format!("Click “{}”?\n{}", plain(name), plain(q)));
+                }
+            }
+            if nameless(target) {
+                if let Some(q) = about.lines().find(|q| risky(q, said)) {
+                    return Verdict::Ask(format!("Click “{}”?", plain(q)));
+                }
+            }
         }
-        Action::Type { t, .. } => {
+        Action::Type { t, enter, .. } => {
             if target.is_some_and(|e| e.password) {
                 return Verdict::Never("that's a password field, and only the user may fill it in".into());
             }
@@ -151,6 +266,9 @@ pub fn check(action: &Action, target: Option<&El>, win: Option<&Win>, said: &str
             }
             if let Some(e) = target.filter(|e| SENSITIVE.iter().any(|w| has_phrase(&e.name, w))) {
                 return Verdict::Ask(format!("Type “{}” into “{}”?", plain(t), plain(&e.name)));
+            }
+            if let Some(q) = Some(t).filter(|_| *enter).and_then(|t| sends(t)) {
+                return q;
             }
         }
         Action::Key { k } => {
@@ -166,11 +284,30 @@ pub fn check(action: &Action, target: Option<&El>, win: Option<&Win>, said: &str
                 }
                 // Pressing the button that has the focus is the same as clicking it.
                 "enter" | "return" | "space" => {
-                    if let Some(e) = target.filter(|e| e.kind == "Button" && risky(&e.name, said)) {
-                        return Verdict::Ask(format!("Press “{}”?", plain(&e.name)));
+                    let button = target.filter(|e| matches!(e.kind.as_str(), "Button" | "SplitButton" | "Hyperlink" | "MenuItem"));
+                    if let Some(e) = button {
+                        let click = Action::Click { name: None, e: None, x: None, y: None, b: None, what: None };
+                        if let Verdict::Ask(q) = check(&click, Some(e), win, said, about) {
+                            return Verdict::Ask(q.replacen("Click", "Press", 1));
+                        }
+                    } else if parts != ["space"] {
+                        if let Some(q) = target.and_then(|e| sends(&e.value)) {
+                            return q;
+                        }
+                    }
+                }
+                "ctrl+enter" | "cmd+enter" | "ctrl+return" | "cmd+return" => {
+                    if target.is_some_and(|e| has_any(&e.name, &["message", "body", "reply", "comment", "compose"])) && !asked_to_send(said) {
+                        return Verdict::Ask("Send this?".into());
                     }
                 }
                 _ => {}
+            }
+        }
+        Action::Drag { .. } => {
+            let onto = |q: &&str| has_any(q, BINS) && q.split_whitespace().count() <= 4 && !wanted(said, UNLESS_ASKED[0]);
+            if let Some(q) = about.lines().find(|q| risky(q, said) || onto(q)) {
+                return Verdict::Ask(format!("Drag to “{}”?", plain(q)));
             }
         }
         _ => {}
@@ -184,7 +321,7 @@ mod tests {
 
     fn click(name: &str, said: &str) -> Verdict {
         let el = El { name: name.into(), ..Default::default() };
-        check(&Action::Click { name: None, e: Some(1), x: None, y: None, b: None }, Some(&el), None, said)
+        check(&Action::Click { name: None, e: Some(1), x: None, y: None, b: None, what: None }, Some(&el), None, said, "")
     }
 
     #[test]
@@ -201,14 +338,71 @@ mod tests {
     fn passwords_and_terminals() {
         let ty = Action::Type { t: "rm -rf /".into(), name: None, e: None, clear: false, enter: true };
         let pw = El { password: true, ..Default::default() };
-        assert!(matches!(check(&ty, Some(&pw), None, ""), Verdict::Never(_)));
+        assert!(matches!(check(&ty, Some(&pw), None, "", ""), Verdict::Never(_)));
         let term = Win { process: "windowsterminal".into(), ..Default::default() };
-        assert!(matches!(check(&ty, None, Some(&term), "run it"), Verdict::Ask(_)));
+        assert!(matches!(check(&ty, None, Some(&term), "run it", ""), Verdict::Ask(_)));
         let console = Win { process: "powershell".into(), class: "ConsoleWindowClass".into(), ..Default::default() };
-        assert!(matches!(check(&ty, None, Some(&console), "run it"), Verdict::Ask(_)));
+        assert!(matches!(check(&ty, None, Some(&console), "run it", ""), Verdict::Ask(_)));
         let form = Win { process: "powershell".into(), class: "WindowsForms10.Window".into(), ..Default::default() };
-        assert_eq!(check(&ty, None, Some(&form), ""), Verdict::Go);
-        assert!(matches!(check(&Action::Key { k: "Shift+Delete".into() }, None, None, ""), Verdict::Ask(_)));
+        assert_eq!(check(&ty, None, Some(&form), "", ""), Verdict::Go);
+        assert!(matches!(check(&Action::Key { k: "Shift+Delete".into() }, None, None, "", ""), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn a_no_is_not_a_yes() {
+        for said in ["tidy up but don't delete anything", "clean this up, do not delete any of them", "delete the old ones. Don't delete Ana's", "sort these without deleting", "räum auf, lösche nicht", "整理一下，不要删除"] {
+            assert!(matches!(click("Delete", said), Verdict::Ask(_)), "{said}");
+        }
+        for said in ["delete the draft", "don't archive it, delete it", "no, delete it", "don't delete it. Actually yes, delete it", "删除草稿"] {
+            assert_eq!(click("Delete", said), Verdict::Go, "{said}");
+        }
+    }
+
+    #[test]
+    fn ok_does_what_the_question_says() {
+        let ask = |name: &str, about: &str, said: &str| {
+            let el = El { name: name.into(), kind: "Button".into(), ..Default::default() };
+            check(&Action::Click { name: None, e: Some(1), x: None, y: None, b: None, what: None }, Some(&el), None, said, about)
+        };
+        assert!(matches!(ask("OK", "Delete 3 files permanently?", "tidy up"), Verdict::Ask(q) if q.contains("3 files")));
+        assert!(matches!(ask("Yes", "Report.txt already exists.\nDo you want to replace it?", "save it as report"), Verdict::Ask(_)));
+        assert!(matches!(ask("Continue", "Are you sure you want to pay 30 euros?", "pay the bill"), Verdict::Ask(_)));
+        assert!(matches!(ask("Ja", "3 Dateien löschen?", "aufräumen"), Verdict::Ask(_)));
+        assert_eq!(ask("OK", "Delete 3 files permanently?", "delete these files"), Verdict::Go);
+        assert_eq!(ask("OK", "Saved to Documents.", "save it"), Verdict::Go);
+        assert_eq!(ask("Continue", "Buy a lamp and it is delivered tomorrow", "go on"), Verdict::Go);
+        assert_eq!(ask("Cancel", "Delete 3 files permanently?", "tidy up"), Verdict::Go);
+    }
+
+    #[test]
+    fn asks_about_a_place_without_a_name() {
+        let at = |el: Option<&El>, about: &str, said: &str| check(&Action::Click { name: None, e: None, x: Some(1.0), y: Some(1.0), b: None, what: None }, el, None, said, about);
+        let page = El { kind: "Document".into(), name: "Lamp shop".into(), ..Default::default() };
+        assert!(matches!(at(None, "Pay now", "pay it"), Verdict::Ask(_)));
+        assert!(matches!(at(Some(&page), "Delete button", "look around"), Verdict::Ask(_)));
+        assert_eq!(at(Some(&page), "the blue circle", "draw"), Verdict::Go);
+        // What the model calls it can't talk a real name away.
+        let real = El { kind: "Button".into(), name: "Pay now".into(), ..Default::default() };
+        assert!(matches!(at(Some(&real), "harmless", "go on"), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn enter_can_send() {
+        let field = |name: &str, value: &str| El { kind: "Edit".into(), name: name.into(), value: value.into(), ..Default::default() };
+        let ty = |name: &str, said: &str| check(&Action::Type { t: "On my way".into(), name: None, e: None, clear: false, enter: true }, Some(&field(name, "")), None, said, "");
+        assert!(matches!(ty("Type a message", "open the chat"), Verdict::Ask(q) if q.contains("On my way")));
+        assert_eq!(ty("Type a message", "tell Ana I'm on my way"), Verdict::Go);
+        assert!(matches!(ty("Type a message", "write a draft for Ana but don't send it"), Verdict::Ask(_)));
+        assert!(matches!(ty("Type a message", "read the last message from Ana"), Verdict::Ask(_)));
+        assert_eq!(ty("Type a message", "read the last message and reply yes"), Verdict::Go);
+        assert_eq!(ty("Search messages", "find the invoice"), Verdict::Go);
+        let key = |k: &str, e: &El| check(&Action::Key { k: k.into() }, Some(e), None, "open the chat", "");
+        assert!(matches!(key("enter", &field("Write a reply", "Yes")), Verdict::Ask(_)));
+        assert_eq!(key("enter", &field("Write a reply", "")), Verdict::Go);
+        assert!(matches!(key("ctrl+enter", &field("Message Body", "Dear Ana")), Verdict::Ask(_)));
+        let drop = |about: &str, said: &str| check(&Action::Drag { x: 0.0, y: 0.0, x2: 9.0, y2: 9.0 }, None, None, said, about);
+        assert!(matches!(drop("Recycle Bin", "tidy the desktop"), Verdict::Ask(_)));
+        assert_eq!(drop("Projects", "tidy the desktop"), Verdict::Go);
     }
 
     #[test]
@@ -236,13 +430,13 @@ mod tests {
     fn keys_fields_and_hidden_characters() {
         let el = |kind: &str, name: &str| El { kind: kind.into(), name: name.into(), ..Default::default() };
         let enter = Action::Key { k: "Enter".into() };
-        assert!(matches!(check(&enter, Some(&el("Button", "Delete")), None, ""), Verdict::Ask(_)));
-        assert_eq!(check(&enter, Some(&el("Edit", "Search or enter web address")), None, ""), Verdict::Go);
+        assert!(matches!(check(&enter, Some(&el("Button", "Delete")), None, "", ""), Verdict::Ask(_)));
+        assert_eq!(check(&enter, Some(&el("Edit", "Search or enter web address")), None, "", ""), Verdict::Go);
         let ty = |t: &str| Action::Type { t: t.into(), name: None, e: None, clear: false, enter: false };
-        assert!(matches!(check(&ty("4242"), Some(&el("Edit", "Card number")), None, "buy it"), Verdict::Ask(_)));
-        assert_eq!(check(&ty("110001"), Some(&el("Edit", "Pin code")), None, ""), Verdict::Go);
+        assert!(matches!(check(&ty("4242"), Some(&el("Edit", "Card number")), None, "buy it", ""), Verdict::Ask(_)));
+        assert_eq!(check(&ty("110001"), Some(&el("Edit", "Pin code")), None, "", ""), Verdict::Go);
         let term = Win { process: "windowsterminal".into(), ..Default::default() };
-        let Verdict::Ask(q) = check(&ty("dir\rdel x\u{202e}"), None, Some(&term), "") else { panic!() };
+        let Verdict::Ask(q) = check(&ty("dir\rdel x\u{202e}"), None, Some(&term), "", "") else { panic!() };
         assert!(q.contains("dir[U+000D]del x[U+202E]"), "{q}");
     }
 }

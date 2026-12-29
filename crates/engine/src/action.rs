@@ -24,6 +24,9 @@ pub enum Action {
         /// "left" (default), "right" or "double"
         #[serde(default, skip_serializing_if = "Option::is_none")]
         b: Option<String>,
+        /// What the model says is there, for a place on a picture that no list has a name for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<String>,
     },
     Type {
         t: String,
@@ -339,7 +342,7 @@ mod tests {
     fn reads_tool_call_habits() {
         let mut p = StreamParser::default();
         let got = p.feed("<|message_model|>click<|content_invoke_tool_json|>{\"name\":\"click\",\"e\":13}<|end_message|>{\"name\":\"key\",\"arguments\":{\"k\":\"left\"}}{\"a\":\"click\",\"name\":\"type\"}");
-        let click = |name: Option<&str>, e| Action::Click { name: name.map(String::from), e, x: None, y: None, b: None };
+        let click = |name: Option<&str>, e| Action::Click { name: name.map(String::from), e, x: None, y: None, b: None, what: None };
         assert_eq!(got, [Ok(click(None, Some(13))), Ok(Action::Key { k: "left".into() }), Ok(click(Some("type"), None))]);
     }
 
@@ -373,7 +376,7 @@ mod tests {
             "<thi", "nk>maybe {\"a\":\"fail\"}</think>Sure!\n```json\n",
             "{\"a\":\"click\",\"e\":4}\n```",
         ]);
-        assert_eq!(got, vec![Ok(Action::Click { name: None, e: Some(4), x: None, y: None, b: None })]);
+        assert_eq!(got, vec![Ok(Action::Click { name: None, e: Some(4), x: None, y: None, b: None, what: None })]);
     }
 
     #[test]
@@ -397,7 +400,7 @@ mod tests {
     #[test]
     fn names_checks_and_looks() {
         let got = all(&[r#"{"a":"click","name":"Save"}{"a":"expect","t":"Saved"}{"a":"look"}"#]);
-        assert_eq!(got[0], Ok(Action::Click { name: Some("Save".into()), e: None, x: None, y: None, b: None }));
+        assert_eq!(got[0], Ok(Action::Click { name: Some("Save".into()), e: None, x: None, y: None, b: None, what: None }));
         assert_eq!(got[1], Ok(Action::Expect { t: "Saved".into() }));
         assert_eq!(got[2], Ok(Action::Look {}));
         assert_eq!(all(&[r#"{"a":"read"}"#])[0], Ok(Action::Look {}), "reading nothing in particular is looking");

@@ -16,7 +16,7 @@ app.mainMenu = menu
 
 let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 620, height: 520), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-window.title = "SkyShot Test Target"
+window.title = ProcessInfo.processInfo.environment["TARGET_TITLE"] ?? "SkyShot Test Target"
 let view = window.contentView!
 
 let name = NSTextField(frame: NSRect(x: 20, y: 220, width: 540, height: 120))

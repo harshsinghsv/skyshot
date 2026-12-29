@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Safer
+- "Don't delete anything" is no longer taken as leave to delete. What you say last counts.
+- An "OK" or "Yes" that answers a question such as "Delete 3 files permanently?" needs your yes too, and so does replacing a file.
+- Enter in a chat or comment box asks first, unless you wanted something sent.
+- When the system has no name for a button, the model has to say what it sees there, and SkyShot asks if that's risky.
+- The question shows which window it's about and what is filled in. If that changes while you decide, your yes no longer counts.
+- Card numbers and codes that are already filled in are hidden from the model's list of controls.
+
+### Keeps up with the screen
+- While the model is still thinking, SkyShot watches for another window coming to the front, and asks again with the new screen. This works with any ordinary model, no live video needed.
+- Nothing is typed or clicked in a window the model hasn't seen, or at a place that has changed since.
+
 ## [3.1.0] - 2026-12-29
 
 ### Lists, tables and spreadsheets

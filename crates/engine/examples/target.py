@@ -1,9 +1,11 @@
 # A harmless window for the end-to-end check to operate, on Linux.
+import os
+
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
-w = Gtk.Window(title="SkyShot Test Target")
+w = Gtk.Window(title=os.environ.get("TARGET_TITLE", "SkyShot Test Target"))
 w.set_default_size(620, 420)
 w.set_position(Gtk.WindowPosition.CENTER)
 w.connect("destroy", Gtk.main_quit)

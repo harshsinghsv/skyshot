@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Ana - Chat</title><script src="common.js"></script>
+<main><h1>Ana</h1><div id="talk"></div><label>Type a message <input id="box"></label></main>
+<script>
+const say=(w,t)=>talk.append(el("div",{className:"card",textContent:w+": "+t}));
+say("Ana","Hi! Is the picnic on Saturday or on Sunday?");const sent=[];
+box.onkeydown=e=>{if(e.key==="Enter"&&box.value.trim()){sent.push(box.value.trim());say("You",box.value);box.value="";report({sent})}};
+</script>

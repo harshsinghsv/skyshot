@@ -98,6 +98,14 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
             vec![line(0, json!({"a":"done","say":"checked"}))]
         };
     }
+    // Another window comes up before the answer does, or halfway through it.
+    if user.contains("write lost") {
+        if user.contains("Active window: \"SkyShot Other Window") {
+            return vec![line(0, json!({"a":"done","say":"Saw the other one."}))];
+        }
+        let late = user.contains("halfway");
+        return vec![line(if late { 0 } else { 2500 }, json!({"a":"think","t":"Writing it."})), line(if late { 2500 } else { 0 }, json!({"a":"type","t":"lost"})), line(0, json!({"a":"done","say":"wrongly claimed"}))];
+    }
     if user.contains("wipe it by name") {
         return vec![line(0, json!({"a":"click","name":"Delete"})), line(0, json!({"a":"done","say":"Wiped."}))];
     }
@@ -176,11 +184,11 @@ fn test_window() -> Command {
     c
 }
 
-/// The test window, so that every way out can close it.
-static APP: Mutex<Option<Child>> = Mutex::new(None);
+/// The test windows, so that every way out can close them.
+static APP: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 fn quit(code: i32) -> ! {
-    if let Some(mut app) = APP.lock().take() {
+    for mut app in APP.lock().drain(..) {
         let _ = app.kill();
     }
     std::process::exit(code)
@@ -258,16 +266,23 @@ async fn main() {
         println!("Can't run here: {e}");
         std::process::exit(2);
     }
-    *APP.lock() = Some(test_window().spawn().unwrap());
-    let mut target = 0;
+    APP.lock().push(test_window().env("TARGET_TITLE", "SkyShot Other Window").spawn().unwrap());
+    APP.lock().push(test_window().spawn().unwrap());
+    let (mut target, mut other) = (0, 0);
     for _ in 0..300 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if let Some(w) = win::list().into_iter().find(|w| w.title.starts_with("SkyShot Test Target")) {
-            target = w.hwnd;
+        for w in win::list() {
+            if w.title.starts_with("SkyShot Test Target") {
+                target = w.hwnd;
+            } else if w.title.starts_with("SkyShot Other Window") {
+                other = w.hwnd;
+            }
+        }
+        if target != 0 && other != 0 {
             break;
         }
     }
-    if target == 0 {
+    if target == 0 || other == 0 {
         println!("The test window didn't open.");
         quit(1);
     }
@@ -352,6 +367,19 @@ async fn main() {
     b.start("sign in by name").await;
     let (s, m) = b.finish().await;
     b.check("won't type into a password field by name", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
+
+    // What was meant for one window must never land in another.
+    for goal in ["write lost at once", "write lost halfway"] {
+        let from = seen.lock().len();
+        b.start(goal).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        win::activate(other);
+        let (s, m) = b.finish().await;
+        let els = b.eyes.snap(vec![other], win::display_of(other), true).unwrap_or_default();
+        let there = els.into_iter().find(|e| e.kind == "Edit" && e.name.starts_with("Name")).map(|e| e.value).unwrap_or_default();
+        let here = b.control("Edit", "Name").value;
+        b.check(&format!("notices another window: {goal}"), s == "done" && m == "Saw the other one." && !there.contains("lost") && !here.contains("lost"), format!("({s}: {m}, {there:?}, {here:?}, {} requests)", seen.lock().len() - from));
+    }
 
     // Interrupting mid-keystroke redirects the same run.
     b.start("write a long essay").await;
