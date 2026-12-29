@@ -31,6 +31,12 @@ pub fn permitted() -> bool {
     ready().is_ok()
 }
 
+/// For big files that can be fetched again.
+pub fn data_dir() -> std::path::PathBuf {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    var("XDG_DATA_HOME").unwrap_or_else(|| var("HOME").unwrap_or_default().join(".local/share")).join("skyshot")
+}
+
 pub fn settings_dir() -> std::path::PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
     var("XDG_CONFIG_HOME").unwrap_or_else(|| var("HOME").unwrap_or_default().join(".config")).join("skyshot")

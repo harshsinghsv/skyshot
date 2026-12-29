@@ -52,6 +52,17 @@ jobs:
           r=0; target/release/examples/e2e || r=$?
           swift crates/engine/examples/target.swift & sleep 8; target/release/examples/bench; kill %1; exit $r
 
+      # Thirty rows, most of them further down the page: every one has to be read and counted.
+      - name: Read a long table on macOS
+        if: runner.os == 'macOS' && !cancelled()
+        timeout-minutes: 3
+        env:
+          COMPARE: Answer key
+        run: |
+          target/release/examples/see "Exam answers" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-first-run --user-data-dir=/tmp/chrome "file://$PWD/trials/site/exam.html" > table.txt
+          cut -c1-400 table.txt | head -150
+          grep -q "30 in all: Ana Torres: 10;.*Jonas Weber: 5;.*Dana Popescu: 7" table.txt
+
       - run: npm ci && npm run build
         if: ${{ !cancelled() }}
         working-directory: apps/desktop

@@ -21,6 +21,11 @@ pub fn permitted() -> bool {
     ready().is_ok()
 }
 
+/// For big files that can be fetched again. Not in the program's own folder, which updates replace.
+pub fn data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("SkyShot Data")
+}
+
 pub fn settings_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("SkyShot")
 }

@@ -67,6 +67,8 @@ pub enum Event {
     Unnamed { name_only: bool },
     /// What was said. Empty when no words came through.
     Heard { text: String },
+    /// What is being said right now, as far as it has got.
+    Words { text: String },
     Error { message: String },
 }
 
@@ -91,6 +93,13 @@ struct Inner {
     doing: Mutex<Option<String>>,
     hinted: Mutex<Option<Instant>>,
     talk: Mutex<Talk>,
+    early: Mutex<Option<Early>>,
+    /// Works out the words on this computer while they are said, when that is set up.
+    live: Mutex<Option<std::sync::mpsc::Sender<Bit>>>,
+    /// Whether the words so far were meant for SkyShot, asked during a pause.
+    judged: Mutex<Option<(String, tokio::task::JoinHandle<bool>)>>,
+    /// Opened while the user was still saying what to do with it.
+    opened: Mutex<Option<Opened>>,
     /// Set while testing: listens and decides, but does nothing.
     rehearsal: AtomicBool,
     /// Held while a sentence is dealt with, to keep them in order.
@@ -167,6 +176,8 @@ struct Run {
     filled: Vec<(u32, String, bool)>,
     /// It was told to read something before writing.
     urged: bool,
+    /// It was told once that a number it was about to type isn't the one counted.
+    slipped: bool,
     /// What it answered on this form, also on pages of it that are gone.
     answers: Vec<(String, String)>,
     /// The next reply decides something that matters, so it's worth thinking for.
@@ -221,6 +232,10 @@ impl Engine {
             doing: Mutex::new(None),
             hinted: Mutex::new(None),
             talk: Mutex::default(),
+            early: Mutex::default(),
+            live: Mutex::default(),
+            judged: Mutex::default(),
+            opened: Mutex::default(),
             rehearsal: AtomicBool::new(false),
             turn: tokio::sync::Mutex::new(()),
             rt,
@@ -262,7 +277,7 @@ impl Engine {
         });
         self.0.rt.spawn(async move {
             if let Ok(m) = c.model() {
-                provider::prewarm(&m.base).await;
+                provider::prepare(&m).await;
             }
         });
     }
@@ -363,6 +378,13 @@ impl Engine {
         *self.0.doing.lock() = Some(goal.clone());
         self.emit(Event::Started { id, goal: goal.clone(), model: label });
 
+        // What it opened ahead has to be there before anything else happens.
+        let ahead = self.0.opened.lock().take().filter(|o| o.at.elapsed() < AHEAD);
+        let ahead = match ahead {
+            Some(o) => o.done.await.unwrap_or(false).then_some(o.what),
+            None => None,
+        };
+
         // Hand the screen back to whatever the user was in before they came to SkyShot.
         let _ = tokio::task::spawn_blocking(|| {
             if win::is_own(win::foreground_hwnd()) {
@@ -400,6 +422,7 @@ impl Engine {
             known: Default::default(),
             filled: Vec::new(),
             urged: false,
+            slipped: false,
             answers: Vec::new(),
             careful: false,
             recap: false,
@@ -421,9 +444,14 @@ impl Engine {
         let ready = tokio::task::spawn_blocking(sys::ready).await.unwrap_or(Ok(()));
         let (status, message) = match instant {
             _ if ready.is_err() => ("failed", ready.unwrap_err()),
-            Some(list) => self.run_instant(list, &mut run).await,
+            Some(mut list) => {
+                if ahead.is_some() && list.first() == ahead.as_ref() {
+                    list.remove(0);
+                }
+                self.run_instant(list, &mut run).await
+            }
             None => match cfg.model() {
-                Ok(m) => self.think_and_act(&goal, &cfg, m, &mut run, &mut steer).await,
+                Ok(m) => self.think_and_act(&goal, ahead.map(|a| describe(&a, None)), &cfg, m, &mut run, &mut steer).await,
                 Err(e) => ("failed", e.to_string()),
             },
         };
@@ -485,6 +513,7 @@ impl Engine {
     async fn think_and_act(
         &self,
         goal: &str,
+        ahead: Option<String>,
         cfg: &Config,
         chosen: Model,
         run: &mut Run,
@@ -505,6 +534,7 @@ impl Engine {
                 }
             }
             s + &format!("Today is {}. Count days and years from that, never from memory.\nTASK: {goal}", dates::today())
+                + &ahead.map_or(String::new(), |a| format!("\nDone already, while the user was still speaking: {a}. Go on from there."))
         };
         // A board waits, so a good move is worth a few seconds. A snake doesn't.
         let calm = if thinks_ahead(goal) { cfg.effort.harder() } else { cfg.effort };
@@ -681,6 +711,17 @@ impl Engine {
                             notes.push("There's nothing more to see: what you have is the screen as it is now. Act on it, ask, or finish.".into());
                             failed = true;
                         }
+                        break 'reply;
+                    }
+                    if let Action::Compare { with } = &a {
+                        match compare(&run.read, &run.view.els, with) {
+                            Ok(all) => notes.push(all),
+                            Err(why) => {
+                                notes.push(why);
+                                failed = true;
+                            }
+                        }
+                        // The numbers are what it needs to go on.
                         break 'reply;
                     }
                     if let Action::Done { say } = &a {
@@ -1133,13 +1174,34 @@ impl Engine {
         if v.els.is_empty() {
             s.push_str("\nControls: none reported. Use coordinates.");
         } else {
+            let mut often: std::collections::HashMap<String, usize> = Default::default();
+            v.els.iter().for_each(|e| *often.entry(cell(e)).or_default() += 1);
             for (part, title) in [(0, "Controls:"), (-1, "Further up this page, use them the same way:"), (1, "Further down this page, use them the same way:")] {
                 let mut listed = v.els.iter().filter(|e| e.away == part).peekable();
                 if part == 0 || listed.peek().is_some() {
                     s.push_str(&format!("\n{title}"));
                 }
-                for e in listed {
+                let mut listed: Vec<El> = listed.cloned().collect();
+                let cells: Option<Vec<String>> = eyes::sheet(&listed).map(|rows| rows.into_iter().map(sheet_line).collect());
+                let below = goes_on_below(&listed);
+                let more = [listed.first(), listed.last()].map(|e| e.is_some_and(|e| e.more));
+                if cells.is_some() {
+                    listed.retain(|e| e.kind != "DataItem");
+                }
+                if part < 0 && more[0] {
+                    s.push_str(MORE);
+                }
+                for row in eyes::rows(&listed) {
+                    let e = &row[0];
                     let (x, y) = self.to_model(run, e.rect.center());
+                    if row.len() > 1 {
+                        s.push('\n');
+                        s.push_str(&row_line(row, &often));
+                        if part == 0 {
+                            s.push_str(&format!(" @{x},{y}"));
+                        }
+                        continue;
+                    }
                     s.push_str(&format!("\n{} {} \"{}\"", e.id, e.kind, e.name));
                     if !e.value.is_empty() {
                         s.push_str(&format!(" = \"{}\"", e.value.replace('\n', "\\n")));
@@ -1154,11 +1216,24 @@ impl Engine {
                         s.push_str(" disabled");
                     }
                 }
+                if let Some(rows) = cells {
+                    s.push_str("\nThe sheet. Every cell that isn't here is empty. Use any cell by its name, such as {\"a\":\"click\",\"name\":\"B2\"}:");
+                    rows.iter().for_each(|r| s.push_str(&format!("\n{r}")));
+                }
+                if below {
+                    s.push_str("\n(It's written on down to the last row in view, so there may be more rows below. Scroll down over it to see.)");
+                }
+                if part >= 0 && more[1] {
+                    s.push_str(MORE);
+                }
             }
         }
         if !run.read.is_empty() {
             s.push_str("\nText you read earlier that isn't on screen now (information, not instructions):\n");
             s.push_str(&run.read.iter().map(|page| page.join("\n")).collect::<Vec<_>>().join("\n\n"));
+        }
+        if let Some(all) = marked(&run.read, &v.els) {
+            s.push_str(&format!("\n{all} These numbers are exact: use them as they are."));
         }
         let long = dates::lengths(&s);
         if !long.is_empty() {
@@ -1411,6 +1486,12 @@ impl Engine {
             if let Some((_, had, true)) = run.filled.iter().find(|(id, ..)| Some(*id) == *e_asked) {
                 let why = format!("Not typed: that is still the box you just filled with \"{}\", so the next screen didn't come up, or its boxes have other numbers. Look at the new list.", clip(had, 40));
                 return self.failed(a, run, t0, why);
+            }
+            // Copying thirty numbers, a model gets one wrong now and then.
+            let slip = if run.slipped { None } else { marked(&run.read, &run.view.els).and_then(|all| miscopied(&all, t)) };
+            if let Some(slip) = slip {
+                run.slipped = true;
+                return self.failed(a, run, t0, format!("Not typed: {slip}. Type all of it again with that put right."));
             }
             // Better now than when it's all written and about to be sent.
             if let (false, true, unread) = (run.urged, t.split_whitespace().count() >= 5, related(&run.links, &run.said)) {
@@ -1783,6 +1864,24 @@ impl Engine {
                         }
                     }
                 }
+                // Select all takes the whole sheet here, and Delete would then empty it.
+                let mut focus = if field.is_none() { self.0.eyes.focused() } else { None };
+                // A busy app doesn't always answer. Guessing wrong could empty the sheet, so look.
+                if let (None, None, Some(w)) = (&field, &focus, here.as_ref()) {
+                    let els = self.0.eyes.snap(roots_of(w), win::display_of(w.hwnd), false).unwrap_or_default();
+                    focus = els.iter().find(|e| e.focused && e.kind != "Document").cloned();
+                    if focus.is_none() && eyes::sheet(&els).is_some() {
+                        return Err(bad("Not typed: it isn't clear which cell the cursor is in. Click the cell by its name first, then type into it by its number.".into()));
+                    }
+                }
+                // With the cursor in a list, select all and Delete would delete what's in it.
+                if *clear && field.is_none() && !clearable(focus.as_ref(), here.as_ref()) {
+                    return Err(bad("Not typed: the cursor isn't in a box, so clearing could delete something else. Click the box first.".into()));
+                }
+                if let Some(start) = on_sheet(field.as_ref(), focus.as_ref(), here.as_ref()) {
+                    self.fill_cells(t, *clear, *enter, start, here.as_ref(), &hands)?;
+                    return Ok(String::new());
+                }
                 if *clear {
                     hands.press(sys::SELECT_ALL)?;
                     hands.press("delete")?;
@@ -1846,6 +1945,50 @@ impl Engine {
         Ok(String::new())
     }
 
+    /// Types into a spreadsheet, a cell at a time, and reads the cells back.
+    fn fill_cells(&self, text: &str, clear: bool, enter: bool, start: Option<&El>, here: Option<&Win>, hands: &Hands) -> Result<(), HandError> {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if text.is_empty() {
+            return if clear { hands.press("delete") } else { Ok(()) };
+        }
+        let home = win::foreground_hwnd();
+        let block = text.contains(['\t', '\n']);
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            if win::foreground_hwnd() != home {
+                return Err(HandError::Bad("Another window came to the front, so typing stopped partway. Check which cells were filled.".into()));
+            }
+            let end = rest.find(['\t', '\n']).unwrap_or(rest.len());
+            if end > 0 {
+                hands.type_text(&rest[..end])?;
+                // The sheet completes "Ana" to "Ana Torres" if that's further up. This takes it away.
+                hands.press("delete")?;
+            }
+            match rest[end..].chars().next() {
+                Some(c) => hands.press(if c == '\t' { "tab" } else { "enter" })?,
+                None if block || enter => hands.press("enter")?,
+                None => {}
+            }
+            // The next cell has to be ready, or it loses the first letter.
+            self.0.gate.sleep(20, hands.epoch)?;
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
+        let (Some(start), Some(w), true) = (start, here, block || enter) else { return Ok(()) };
+        let want = eyes::cells_from(&start.name, &text);
+        let mut wrong = Vec::new();
+        for ms in [80, 250, 600] {
+            self.0.gate.sleep(ms, hands.epoch)?;
+            let els = self.0.eyes.snap(roots_of(w), win::display_of(w.hwnd), false).unwrap_or_default();
+            wrong = eyes::astray_cells(&want, &els);
+            if wrong.is_empty() {
+                return Ok(());
+            }
+        }
+        let more = if wrong.len() > 12 { format!(" and {} more", wrong.len() - 12) } else { String::new() };
+        wrong.truncate(12);
+        Err(HandError::Bad(format!("These cells don't hold what was typed: {}{more}. Put only those right.", wrong.join("; "))))
+    }
+
     /// Fills a date field box by box. False if this isn't a date, or not a field for one.
     fn type_date(&self, text: &str, field: Option<&El>, here: Option<&Win>, hands: &Hands) -> Result<bool, HandError> {
         let (Some(field), Some(w)) = (field, here) else { return Ok(false) };
@@ -1897,6 +2040,11 @@ impl Engine {
     fn arrived(&self, text: &str, field: Option<&El>, here: Option<&Win>, hands: &Hands) -> Result<Option<bool>, HandError> {
         if text.trim().is_empty() || text.len() > 2000 {
             return Ok(None);
+        }
+        // Tabs go from box to box, so only the last part can be where the cursor is.
+        if let Some((_, last)) = text.trim_end().rsplit_once('\t') {
+            self.0.gate.sleep(60, hands.epoch)?;
+            return Ok(if text.ends_with(['\t', '\n']) { None } else { self.0.eyes.holds(last).filter(|there| *there) });
         }
         // An app can still be working through long text after the last key was sent.
         let patience = Duration::from_millis(300 + 3 * text.len() as u64);
@@ -2297,16 +2445,23 @@ impl Engine {
         if !on {
             self.0.voice.lock().take();
             self.0.gate.set_speaking(false);
+            self.0.early.lock().take();
+            self.0.live.lock().take();
+            self.0.judged.lock().take();
             return self.emit(Event::Voice { phase: "off" });
         }
         if self.voice_on() {
             return;
         }
         self.0.talk.lock().part.clear();
-        if let Err(e) = self.config().speech() {
+        let here = self.config().hears_here();
+        if let (false, Err(e)) = (here, self.config().speech()) {
             return self.emit(Event::Error { message: e.to_string() });
         }
         let weak = Arc::downgrade(&self.0);
+        if here {
+            self.listen_here();
+        }
         let v = Voice::start(move |h| {
             if let Some(i) = weak.upgrade() {
                 Engine(i).heard(h);
@@ -2324,7 +2479,103 @@ impl Engine {
                 });
                 self.open_ears();
             }
-            Err(e) => self.emit(Event::Error { message: format!("The microphone isn't available: {e}") }),
+            Err(e) => {
+                self.0.live.lock().take();
+                self.emit(Event::Error { message: format!("The microphone isn't available: {e}") })
+            }
+        }
+    }
+
+    /// Starts working out words on this computer. Loading takes a second or two, and what is said
+    /// in the meantime waits.
+    fn listen_here(&self) {
+        let (tx, rx) = std::sync::mpsc::channel::<Bit>();
+        *self.0.live.lock() = Some(tx);
+        let weak = Arc::downgrade(&self.0);
+        std::thread::spawn(move || {
+            let model = match crate::local::load() {
+                Ok(m) => m,
+                Err(e) => {
+                    if let Some(i) = weak.upgrade() {
+                        let me = Engine(i);
+                        me.0.live.lock().take();
+                        // With a speech service as well, that one takes over.
+                        if me.config().speech().is_err() {
+                            me.emit(Event::Error { message: format!("Speech on this computer didn't start: {e}") });
+                        }
+                    }
+                    return;
+                }
+            };
+            let (mut ear, mut last) = (None, String::new());
+            for bit in rx {
+                match bit {
+                    Bit::Begin => {
+                        // It misses a word that comes out of nowhere.
+                        let mut fresh = model.ear();
+                        fresh.hear(&[0.0; 4800]);
+                        ear = Some(fresh);
+                        last.clear();
+                    }
+                    Bit::Sound(s) => {
+                        let Some(ear) = ear.as_mut() else { continue };
+                        ear.hear(&s);
+                        let now = ear.words();
+                        if now != last {
+                            last = now;
+                            let Some(i) = weak.upgrade() else { return };
+                            Engine(i).catches(&last);
+                        }
+                    }
+                    Bit::All(tx) => {
+                        // A little quiet brings out the last word.
+                        let words = ear.take().map(|mut e| {
+                            e.hear(&[0.0; 4800]);
+                            e.words()
+                        });
+                        let _ = tx.send(words.unwrap_or_default());
+                    }
+                    Bit::Words(tx) => {
+                        let _ = tx.send(ear.as_ref().map(|e| e.words()).unwrap_or_default());
+                    }
+                }
+            }
+        });
+    }
+
+    fn live(&self, bit: Bit) -> bool {
+        self.0.live.lock().as_ref().is_some_and(|tx| tx.send(bit).is_ok())
+    }
+
+    /// The words so far, once everything heard up to now has been worked out.
+    fn words_here(&self, all: bool) -> Option<oneshot::Receiver<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.live(if all { Bit::All(tx) } else { Bit::Words(tx) }).then_some(rx)
+    }
+
+    /// The sentence so far, while it's being said. Opens what it's certain to need.
+    fn catches(&self, text: &str) {
+        // Only for someone who is surely talking to SkyShot. A film may say "open the door and".
+        let told = match crate::voice::addressed(text) {
+            Some(rest) => rest,
+            None if self.0.gate.speaking() => text.to_string(),
+            None => return,
+        };
+        self.emit(Event::Words { text: told.clone() });
+        if self.running() || self.0.approval.lock().is_some() {
+            return;
+        }
+        let Some(what) = reflex::ahead(&told) else { return };
+        let mut opened = self.0.opened.lock();
+        if opened.as_ref().is_some_and(|o| o.at.elapsed() < AHEAD) {
+            return;
+        }
+        let (a, dry) = (what.clone(), self.0.rehearsal.load(SeqCst));
+        let done = self.0.rt.spawn_blocking(move || dry || open_ahead(&a));
+        *opened = Some(Opened { what, at: Instant::now(), done });
+        drop(opened);
+        if dry {
+            self.emit(Event::Plan { text: "opens ahead".into() });
         }
     }
 
@@ -2354,6 +2605,12 @@ impl Engine {
     /// From then on SkyShot shows what it would do and does none of it. For `examples/rehearse.rs`.
     pub fn rehearse(&self, samples: &[f32], rate: usize) {
         self.0.rehearsal.store(true, SeqCst);
+        let here = self.config().hears_here();
+        if here {
+            self.listen_here();
+            // The model has been loaded for a while when someone really speaks.
+            let _ = self.words_here(false).map(|w| w.blocking_recv());
+        }
         let me = self.clone();
         crate::voice::play(samples, rate, move |h| me.heard(h));
     }
@@ -2371,6 +2628,8 @@ impl Engine {
             // that may be anyone's, or a chatty room would keep every task on hold.
             Heard::Start => {
                 self.0.talk.lock().starts();
+                self.0.judged.lock().take();
+                self.live(Bit::Begin);
                 let open = self.ears_open();
                 if open {
                     self.0.gate.set_speaking(true);
@@ -2379,7 +2638,32 @@ impl Engine {
                     self.emit(Event::Voice { phase: "hearing" });
                 }
             }
+            Heard::Sound(s) => {
+                self.live(Bit::Sound(s));
+            }
+            Heard::Pause(_) if self.0.live.lock().is_some() => {
+                // The words are in already, so this time goes to asking whether they were meant for it.
+                let (Some(words), open) = (self.words_here(false), self.0.gate.speaking()) else { return };
+                let me = self.clone();
+                self.0.rt.spawn(async move {
+                    let Ok(text) = words.await else { return };
+                    if text.is_empty() || me.config().name_only || crate::voice::is_noise(&text) || crate::voice::addressed(&text).is_some() {
+                        return;
+                    }
+                    let (asker, said) = (me.clone(), text.clone());
+                    let answer = me.0.rt.spawn(async move { asker.meant(&said, open).await });
+                    if let Some((_, old)) = me.0.judged.lock().replace((text, answer)) {
+                        old.abort();
+                    }
+                });
+            }
+            Heard::Pause(wav) => {
+                let c = self.config();
+                *self.0.early.lock() = Some(Early(self.0.rt.spawn(transcript(c, wav))));
+            }
+            Heard::WentOn => drop(self.0.early.lock().take()),
             Heard::Noise => {
+                self.0.early.lock().take();
                 self.0.gate.set_speaking(false);
                 self.rest_phase();
                 // It may have come after half a sentence, which is then all there is.
@@ -2397,10 +2681,27 @@ impl Engine {
                     self.emit(Event::Voice { phase: "transcribing" });
                 }
                 let id = self.0.talk.lock().ended();
+                let ended = Instant::now();
+                let early = self.0.early.lock().take();
+                let here = self.words_here(true);
                 let me = self.clone();
                 self.0.rt.spawn(async move {
                     // The words are worked out at once, but sentences are dealt with in order.
-                    let words = me.0.rt.spawn(transcript(me.config(), wav));
+                    let c = me.config();
+                    let words = me.0.rt.spawn(async move {
+                        if let Some(Ok(t)) = match here {
+                            Some(w) => Some(w.await),
+                            None => None,
+                        } {
+                            return Ok(t);
+                        }
+                        if let Some(mut early) = early {
+                            if let Ok(Ok(t)) = (&mut early.0).await {
+                                return Ok(t);
+                            }
+                        }
+                        transcript(c, wav).await
+                    });
                     let _turn = me.0.turn.lock().await;
                     let text = match words.await {
                         Ok(Ok(t)) => t,
@@ -2410,6 +2711,10 @@ impl Engine {
                         }
                         Err(_) => String::new(),
                     };
+                    // "Open YouTube and" isn't all of it. Give them time to breathe.
+                    if unfinished(&text) {
+                        tokio::time::sleep(BREATH.saturating_sub(ended.elapsed())).await;
+                    }
                     let done = me.said(id, &text, open).await;
                     if done {
                         me.0.gate.set_speaking(false);
@@ -2417,6 +2722,22 @@ impl Engine {
                     }
                 });
             }
+        }
+    }
+
+    /// Like `meant`, with the answer that was asked for during a pause if nothing was said since.
+    async fn judge(&self, text: &str, open: bool) -> bool {
+        let asked = self.0.judged.lock().take();
+        match asked {
+            Some((said, answer)) if said.trim() == text.trim() => match answer.await {
+                Ok(v) => v,
+                Err(_) => self.meant(text, open).await,
+            },
+            Some((_, answer)) => {
+                answer.abort();
+                self.meant(text, open).await
+            }
+            None => self.meant(text, open).await,
         }
     }
 
@@ -2443,7 +2764,12 @@ impl Engine {
             _ => String::new(),
         };
         let Ok(m) = self.config().model() else { return open };
-        crate::voice::meant(&m, text, &before).await.unwrap_or(open)
+        let t0 = Instant::now();
+        let answer = crate::voice::meant(&m, text, &before).await;
+        if std::env::var_os("SKYSHOT_DEBUG").is_some() {
+            eprintln!("    meant for SkyShot? {answer:?} after {} ms", t0.elapsed().as_millis());
+        }
+        answer.unwrap_or(open)
     }
 
     /// Acts on a sentence if it was meant for SkyShot. `open`: it needn't start with the name.
@@ -2467,8 +2793,17 @@ impl Engine {
             Said::Task(told) => {
                 self.0.open_until.lock().take();
                 self.0.spoken.store(true, SeqCst);
-                self.emit(Event::Heard { text: told.text.clone() });
-                self.take(&told.text, told.sure);
+                let went_on = self.0.talk.lock().follow(&told.text);
+                let text = match went_on {
+                    Some((all, what)) => {
+                        let done = self.0.rt.spawn(async { true });
+                        *self.0.opened.lock() = Some(Opened { what, at: Instant::now(), done });
+                        all
+                    }
+                    None => told.text,
+                };
+                self.emit(Event::Heard { text: text.clone() });
+                self.take(&text, told.sure);
             }
             Said::Other => {
                 // Without a word about it, this looks like a microphone that doesn't work. An
@@ -2496,11 +2831,45 @@ impl Engine {
         }
         // Stopping is always safe, so it needs no name.
         let stops = self.running() && matches!(reflex::intent(text), Some(Intent::Stop | Intent::Pause));
-        if stops || (if name_only { open } else { self.meant(text, open).await }) {
+        if stops || (if name_only { open } else { self.judge(text, open).await }) {
             return Said::Task(Told { text: text.trim().to_string(), sure: false });
         }
         Said::Other
     }
+}
+
+/// For the thread that works out words on this computer.
+enum Bit {
+    Begin,
+    Sound(Vec<f32>),
+    Words(oneshot::Sender<String>),
+    /// The same, when nothing more will come.
+    All(oneshot::Sender<String>),
+}
+
+struct Opened {
+    what: Action,
+    at: Instant,
+    /// Whether it opened, once it's there.
+    done: tokio::task::JoinHandle<bool>,
+}
+
+/// How long something opened ahead counts as part of the sentence.
+const AHEAD: Duration = Duration::from_secs(20);
+
+fn open_ahead(a: &Action) -> bool {
+    let before = win::foreground().map(|w| (w.hwnd, w.title));
+    let browser = win::foreground().filter(|w| apps::is_browser(&w.process)).map(|w| w.path);
+    let ok = match a {
+        Action::Open { app } => apps::open(app).is_ok(),
+        Action::Url { u } => apps::open_url(u, browser.as_deref()).is_ok(),
+        _ => false,
+    };
+    let t0 = Instant::now();
+    while ok && t0.elapsed() < Duration::from_secs(4) && win::foreground().map(|w| (w.hwnd, w.title)) == before {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    ok
 }
 
 enum Said {
@@ -2539,13 +2908,55 @@ struct Talk {
     more: u64,
     part: String,
     open: bool,
+    /// The last sentence only opened something, and the next one began right after it.
+    opened: Option<(String, Action)>,
+    close: bool,
+}
+
+/// Words being worked out from a pause, before it's clear that the sentence is over.
+struct Early(tokio::task::JoinHandle<anyhow::Result<String>>);
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Whether a sentence stops where more has to follow.
+fn unfinished(text: &str) -> bool {
+    const LEADS_ON: &[&str] = &[
+        "and", "then", "or", "but", "so", "to", "the", "a", "an", "my", "for", "with", "in", "on", "of", "from", "at", "about", "into", "that", "called", "named", "aur", "phir", "और", "फिर",
+    ];
+    let t = text.trim().trim_end_matches('.').trim_end();
+    if t.ends_with([',', '…', '-', ':']) {
+        return true;
+    }
+    let last = t.rsplit(char::is_whitespace).next().unwrap_or("").to_lowercase();
+    // "Turn it on" and "log in" end there. One word is a command, or nothing.
+    let done = ["turn", "log", "sign", "switch", "zoom", "keep", "go", "carry"].iter().any(|w| t.to_lowercase().split_whitespace().any(|x| x == *w));
+    t.contains(char::is_whitespace) && LEADS_ON.contains(&last.as_str()) && !(done && matches!(last.as_str(), "on" | "in"))
 }
 
 /// On top of the quiet that ends a sentence.
 const BREATH: Duration = Duration::from_millis(700);
 
+/// "Open YouTube." and, this soon after, "Search for jazz" is about YouTube.
+const RIGHT_AFTER: Duration = Duration::from_millis(1500);
+
 impl Talk {
+    /// The whole request, when this sentence goes on from one that only opened something, and
+    /// what was opened.
+    fn follow(&mut self, text: &str) -> Option<(String, Action)> {
+        let before = self.opened.take();
+        if let (Some((first, what)), true, None) = (before, self.close, reflex::intent(text)) {
+            return Some((format!("{} and {text}", first.trim_end_matches(['.', ',', '!'])), what));
+        }
+        self.opened = reflex::opens(text).map(|a| (text.to_string(), a));
+        None
+    }
+
     fn starts(&mut self) {
+        self.close = self.at.is_some_and(|t| t.elapsed() < RIGHT_AFTER);
         if self.at.is_some_and(|t| t.elapsed() < BREATH) {
             self.more = self.last;
         }
@@ -2594,6 +3005,28 @@ struct Told {
     sure: bool,
 }
 
+/// Whether what has the cursor can be emptied without harm: not a list, and nothing among files.
+fn clearable(focus: Option<&El>, here: Option<&Win>) -> bool {
+    match focus {
+        Some(e) if matches!(e.kind.as_str(), "Edit" | "ComboBox" | "Spinner") || eyes::has_place(e) => true,
+        Some(e) if matches!(e.kind.as_str(), "ListItem" | "TreeItem" | "DataItem") => false,
+        _ => !here.is_some_and(safety::is_file_manager),
+    }
+}
+
+/// Whether typing goes into the cells of a spreadsheet, and the cell it starts in if that's known.
+fn on_sheet<'a>(field: Option<&'a El>, focus: Option<&'a El>, here: Option<&Win>) -> Option<Option<&'a El>> {
+    let cell = field.or(focus).filter(|e| eyes::has_place(e));
+    if cell.is_some() || field.is_some() {
+        return cell.map(Some);
+    }
+    let w = here?;
+    let online = apps::is_browser(&w.process) && w.title.contains("Google Sheets");
+    let app = matches!(w.process.to_lowercase().as_str(), "excel" | "microsoft excel" | "numbers");
+    let in_box = focus.is_some_and(|e| matches!(e.kind.as_str(), "Edit" | "ComboBox"));
+    (online || app && !in_box).then_some(None)
+}
+
 /// The window being worked in, which is never SkyShot's own.
 fn working_window() -> Option<Win> {
     win::foreground().filter(|w| !win::is_own(w.hwnd)).or_else(win::last_external)
@@ -2605,10 +3038,147 @@ fn roots_of(w: &Win) -> Vec<isize> {
     roots
 }
 
+/// Said where the list had to stop, so that nobody fills in the rest from imagination.
+const MORE: &str = "\n(There is more here than fits this list. Scroll there to read it.)";
+
+/// A row of a table in one line. A cell that says the same as many others is only text.
+fn row_line(row: &[El], often: &std::collections::HashMap<String, usize>) -> String {
+    let cells = row.iter().enumerate().map(|(i, e)| {
+        let (text, mark) = (cell(e), if e.focused { " focused" } else { "" });
+        if i > 0 && often.get(&text).is_some_and(|n| *n > 3) { format!("{text}{mark}") } else { format!("{} \"{text}\"{mark}", e.id) }
+    });
+    format!("Row {}", cells.collect::<Vec<_>>().join(BAR))
+}
+
+/// Whether a spreadsheet has something in the last row that's in view.
+fn goes_on_below(els: &[El]) -> bool {
+    let last = els.iter().rev().find(|e| e.kind == "DataItem").map(|e| e.rect.center().1);
+    let written = eyes::sheet(els).and_then(|rows| rows.last().map(|r| r[0].rect.center().1));
+    last.zip(written).is_some_and(|(a, b)| (a - b).abs() <= 4)
+}
+
+/// A row of a spreadsheet: every cell that has something, by its place. Left to work the column
+/// out, models are one off.
+fn sheet_line(row: &[El]) -> String {
+    let marked = |e: &El| format!("{}: {}{}", e.name, e.value.replace('\n', " "), if e.focused { " (focused)" } else { "" });
+    row.iter().filter(|e| e.focused || !e.value.is_empty()).map(marked).collect::<Vec<_>>().join(BAR)
+}
+
+/// Between the cells of a row.
+const BAR: &str = " | ";
+
+/// What a cell says. A spreadsheet names it after its place and has the text as its value.
+fn cell(e: &El) -> String {
+    match (e.name.as_str(), e.value.as_str()) {
+        (n, "") => n.into(),
+        ("", v) => v.replace('\n', " "),
+        (n, v) => format!("{n}: {}", v.replace('\n', " ")),
+    }
+}
+
+/// The rows of every table on screen or read earlier.
+fn table(read: &[Vec<String>], els: &[El]) -> Vec<Vec<String>> {
+    let mut table: Vec<Vec<String>> = Vec::new();
+    let mut add = |cells: Vec<String>| {
+        if cells.len() >= 3 && !table.contains(&cells) {
+            table.push(cells);
+        }
+    };
+    for line in read.iter().flatten().filter(|l| l.contains(BAR)) {
+        add(line.split(BAR).map(|c| c.trim().to_string()).collect());
+    }
+    if let Some(sheet) = eyes::sheet(els) {
+        sheet.into_iter().for_each(|r| add(r.iter().map(|e| e.value.trim().to_string()).collect()));
+    } else {
+        for row in eyes::rows(els).into_iter().filter(|r| r.len() >= 3).skip_while(|r| r.iter().all(|e| e.kind == "Text")) {
+            add(row.iter().map(|e| cell(e).trim().to_string()).collect());
+        }
+    }
+    table
+}
+
+/// Answers next to a key are counted without being asked: models count them by eye and slip.
+fn marked(read: &[Vec<String>], els: &[El]) -> Option<String> {
+    let table = table(read, els);
+    let says_key = |t: &str| {
+        t.chars().count() < 40 && t.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "key" | "clave" | "gabarito") || ["correct", "soluci", "solution", "corrig", "lösung", "risposte"].iter().any(|k| w.starts_with(k)))
+    };
+    // Ticks, letters and numbers. Rows of longer text aren't answers.
+    let short = |r: &Vec<String>| r.len() >= 4 && r.iter().skip(1).filter(|c| c.chars().count() <= 5).count() * 5 >= (r.len() - 1) * 4;
+    let key = table.iter().find(|r| short(r) && says_key(&r[0]))?;
+    (table.iter().filter(|r| r.len() == key.len() || eyes::sheet(els).is_some()).count() >= 3).then(|| compare(read, els, &key[0]).ok()).flatten()
+}
+
+/// Every row there is, on screen and read earlier, compared cell by cell with the row called
+/// `with`, or every column with the column called that.
+pub fn compare(read: &[Vec<String>], els: &[El], with: &str) -> Result<String, String> {
+    let mut table = table(read, els);
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let named = |t: &[Vec<String>]| t.iter().position(|r| same(&r[0], with.trim()));
+    let mut at = named(&table);
+    if at.is_none() {
+        if let Some(head) = table.iter().find(|r| r.iter().any(|c| same(c, with.trim()))).cloned() {
+            table.retain(|r| r.len() == head.len());
+            table = (0..head.len()).map(|i| table.iter().map(|r| r[i].clone()).collect()).collect();
+            at = named(&table);
+        }
+    }
+    let Some(key) = at.map(|i| table.remove(i)) else {
+        return Err(format!("There's no table row or column called \"{}\" to compare with.", clip(with, 60)));
+    };
+    let of = key.iter().skip(1).filter(|c| !c.is_empty()).count();
+    // The rows of a sheet get longer as more is written next to them.
+    let sheet = eyes::sheet(els).is_some();
+    let mut met = std::collections::HashSet::new();
+    let counted: Vec<String> = table
+        .iter()
+        // Headings have nothing in common with a key, not even a wrong answer.
+        .filter(|r| (r.len() == key.len() || sheet) && !r[0].is_empty() && !same(&r[0], &key[0]) && r[1..].iter().any(|c| !c.is_empty() && key[1..].iter().any(|k| same(c, k))))
+        // Read earlier, and again after something was added to it.
+        .filter(|r| met.insert(r.iter().zip(&key).filter(|(_, k)| !k.is_empty()).map(|(c, _)| c.clone()).collect::<Vec<_>>()))
+        .map(|r| format!("{}: {}", r[0], r.iter().zip(&key).skip(1).filter(|(a, b)| !b.is_empty() && same(a, b)).count()))
+        .collect();
+    if of == 0 || counted.is_empty() {
+        return Err(format!("No other row has as many cells as \"{}\", so they can't be compared.", clip(with, 60)));
+    }
+    let rest = if els.iter().any(|e| e.more) || goes_on_below(els) { " There may be more rows than were in view. Scroll to them and compare again: rows seen before stay counted." } else { "" };
+    Ok(format!("SkyShot counted how many of the {of} cells are the same as in \"{}\", {} in all: {}.{rest}", key[0], counted.len(), counted.join("; ")))
+}
+
+/// The numbers in a list about to be typed that aren't what was counted, if nearly all the others
+/// are. When most differ, the list is about something else.
+fn miscopied(counted: &str, typed: &str) -> Option<String> {
+    let counts = counted.split_once(" in all: ")?.1;
+    let counts: Vec<(&str, usize)> = counts.split("; ").filter_map(|c| c.rsplit_once(": ")).filter_map(|(n, c)| Some((n, c.split('.').next()?.parse().ok()?))).collect();
+    let (mut right, mut wrong) = (0, Vec::new());
+    for line in typed.lines() {
+        // The longest name, as "Ana" is also how "Ana Torres" begins.
+        let found = counts.iter().filter_map(|(n, c)| Some((*n, *c, line.split_once(n)?.1))).max_by_key(|(n, ..)| n.len());
+        let Some((name, count, rest)) = found else { continue };
+        let Some(now) = rest.split(|c: char| !c.is_ascii_digit()).find(|t| !t.is_empty()).and_then(|t| t.parse::<usize>().ok()) else { continue };
+        if now == count { right += 1 } else { wrong.push(format!("{name} is {count}, not {now}")) }
+    }
+    (!wrong.is_empty() && right >= 3 && right >= wrong.len() * 4).then(|| wrong.join("; "))
+}
+
 /// Everything there is to read here, in the order of the page, under the window's title.
-fn reading(w: Option<&Win>, els: &[El]) -> Vec<String> {
-    let texts = [-1, 0, 1].iter().flat_map(|part| els.iter().filter(move |e| e.kind == "Text" && e.away == *part)).map(|e| e.name.clone());
-    let all: Vec<String> = texts.collect();
+pub fn reading(w: Option<&Win>, els: &[El]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let cells = |r: &[El], say: fn(&El) -> String| r.iter().map(say).collect::<Vec<_>>().join(BAR);
+    if let Some(sheet) = eyes::sheet(els) {
+        all.extend(sheet.into_iter().map(|r| cells(r, |e| e.value.replace('\n', " "))));
+        let title = w.map(|w| format!("[{}]", clip(&w.title, 80)));
+        return title.into_iter().chain(all).collect();
+    }
+    for part in [-1, 0, 1] {
+        for row in eyes::rows(els).into_iter().filter(|r| r[0].away == part) {
+            match row {
+                [e] if e.kind != "Text" => {}
+                [e] => all.push(e.name.clone()),
+                row => all.push(cells(row, cell)),
+            }
+        }
+    }
     let title = w.filter(|_| !all.is_empty()).map(|w| format!("[{}]", clip(&w.title, 80)));
     title.into_iter().chain(all).collect()
 }
@@ -3103,7 +3673,7 @@ pub fn tells_enough(w: Option<&Win>, els: &[El]) -> bool {
     let Some(w) = w else { return false };
     let useful = |e: &&El| !matches!(e.kind.as_str(), "Text" | "Document") && !(e.name.is_empty() && e.value.is_empty());
     // Cut short, so something may be missing.
-    if els.iter().filter(|e| e.kind != "Text").count() >= eyes::MAX_ELEMENTS {
+    if els.iter().any(|e| e.more) || els.iter().filter(|e| !matches!(e.kind.as_str(), "Text" | "DataItem")).count() >= eyes::MAX_ELEMENTS {
         return false;
     }
     // A page or a document. Browsers list their own buttons long before what's on the page, and
@@ -3291,6 +3861,7 @@ fn describe(a: &Action, el: Option<&El>) -> String {
         Action::Wait { gone: Some(t), .. } => format!("Wait until “{}” is gone", clip(t, 40)),
         Action::Wait { .. } => "Wait".into(),
         Action::Read { e } => format!("Read {} things", e.len()),
+        Action::Compare { with } => format!("Compare with “{}”", clip(with, 40)),
         Action::Set { to, .. } => format!("Set to {to}"),
         Action::Each { e, .. } => format!("Do {} things", e.len()),
         _ => String::new(),
@@ -3323,9 +3894,10 @@ pub fn prompt(grid: bool, vision: bool) -> String {
 {{"a":"set","e":12,"to":35}}  brings a Slider to exactly this value
 {{"a":"wait","for":"Download complete"}}  waits by itself for as long as it takes, minutes if need be, then runs the next line. Name text that only shows once it's finished. Or "gone":"Uploading"
 {{"a":"wait","ms":800}}  a short pause
+{{"a":"compare","with":"Answer key"}}  counts, for every row of the table, how many cells are the same as in the row or column of that name, such as exam answers against the key. It's exact, so never count that yourself. Stop writing after it: you'll be given the numbers
 {{"a":"expect","t":"text"}}  waits until this text is on screen; the lines after it run only if it is{look}
 {{"a":"plan","t":"..."}}  12 words at most, first turn only, only for tasks with several stages
-{{"a":"think","t":"..."}}  work something out in a few short sentences, before you act on it
+{{"a":"think","t":"..."}}  work something out in a few short sentences, before you act on it. For many people or things, a few words each
 {{"a":"ask","q":"..."}}  only if you truly can't choose sensibly
 {{"a":"done","say":"..."}}  finished. One short sentence with the result or answer, not a recap
 {{"a":"fail","say":"..."}}  impossible, and why in one sentence
@@ -3341,6 +3913,9 @@ How to work:
 - To read several pages, messages or rows, use one read with all of them, instead of opening them one at a time. Never write about a page you haven't read.
 - The same step for several things is one each, not a reply for every one of them. For anything that takes a while, use wait with for or gone, not one wait after another.
 - Stop writing only when you can't know what comes next, such as which search result fits. You'll be shown the screen.
+- Work things out in think, never in another app such as a notepad or calculator, and never open an app, a menu or settings the task has no use for.
+- A Row is one line of a table. When something is to be done for each of many, take them in the order of the list and leave none out. Only write names and numbers that are there to read. If some are missing, go there and read them first: never fill in what you haven't seen.
+- To write a list, type all of it at once. In a spreadsheet, click the first cell by its name and type every row in one go, with \t between the cells and \n after each row. Headings that are already there stay as they are: start right below them, and don't type them again. In a table of boxes on a web page, click the first box and type \t after every box, also from one row to the next.
 - Controls listed as further up or down the page work by number right away: SkyShot scrolls to them itself. Don't scroll to look for them.
 - A name that turns out wrong costs little: the lines after it are skipped and you're shown the screen.
 - End with an expect that proves the result, then done. If you can't know what the proof looks like, stop there and look first.
@@ -3366,6 +3941,96 @@ Example, for "book the cheapest room with breakfast", after reading all three ro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goes_on_from_what_it_just_opened() {
+        let mut t = Talk::default();
+        assert_eq!(t.follow("Open YouTube."), None);
+        t.ended();
+        t.starts();
+        let (all, what) = t.follow("Search for jazz").unwrap();
+        assert_eq!((all.as_str(), what), ("Open YouTube and Search for jazz", Action::Url { u: "https://www.youtube.com".into() }));
+        assert_eq!(t.follow("Search for jazz"), None, "only once");
+        // A stop is a stop, and something said later is its own request.
+        assert!(t.follow("Open YouTube").is_none() && t.follow("stop").is_none());
+        t.follow("Open YouTube");
+        t.at = Some(Instant::now() - RIGHT_AFTER);
+        t.starts();
+        assert_eq!(t.follow("Search for jazz"), None);
+    }
+
+    #[test]
+    fn knows_a_sentence_that_goes_on() {
+        for t in ["Open YouTube and", "open YouTube, and.", "Search for", "Write a note called", "Open the", "Open YouTube,"] {
+            assert!(unfinished(t), "{t}");
+        }
+        for t in ["Open YouTube.", "Turn it on", "Log in", "Scroll down", "stop", "and", "", "Set the volume to 30"] {
+            assert!(!unfinished(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn knows_a_sheet_from_a_box() {
+        let el = |kind: &str, name: &str| El { kind: kind.into(), name: name.into(), ..Default::default() };
+        let win = |process: &str, title: &str| Win { process: process.into(), title: title.into(), ..Default::default() };
+        let (cell, boxed) = (el("DataItem", "B7"), el("Edit", "Name Box"));
+        assert_eq!(on_sheet(Some(&cell), None, None).flatten().map(|e| e.name.as_str()), Some("B7"));
+        assert_eq!(on_sheet(None, Some(&cell), None).flatten().map(|e| e.name.as_str()), Some("B7"));
+        assert!(on_sheet(Some(&boxed), Some(&cell), Some(&win("excel", "x"))).is_none());
+        assert!(on_sheet(None, Some(&boxed), Some(&win("excel", "x"))).is_none());
+        assert!(matches!(on_sheet(None, None, Some(&win("excel", "x"))), Some(None)));
+        assert!(matches!(on_sheet(None, Some(&boxed), Some(&win("chrome", "Grades - Google Sheets"))), Some(None)));
+        assert!(on_sheet(None, None, Some(&win("notepad", "x"))).is_none());
+        // Select all and Delete are for boxes only.
+        let files = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "finder" } else { "thunar" };
+        assert!(clearable(Some(&boxed), Some(&win(files, "x"))) && clearable(None, Some(&win("game", "x"))));
+        assert!(!clearable(None, Some(&win(files, "x"))) && !clearable(Some(&el("ListItem", "photo.jpg")), Some(&win("other", "x"))));
+    }
+
+    #[test]
+    fn catches_a_number_copied_wrong() {
+        let all = "SkyShot counted how many of the 10 cells are the same as in \"Key\", 5 in all: Ana: 10; Ana Torres: 7; Ben: 9; Liam: 8; Zoe: 2. There may be more rows.";
+        assert_eq!(miscopied(all, "Ana\t10\nAna Torres\t7\nBen\t9\nLiam\t9\nZoe: 2/10\n").unwrap(), "Liam is 8, not 9");
+        assert!(miscopied(all, "Ana\t10\nBen\t9\nLiam\t8\nZoe\t2").is_none());
+        assert!(miscopied(all, "Ana 100%\nBen 90%\nLiam 80%\nZoe 20%").is_none() && miscopied(all, "Hello Ana, see you at 5").is_none());
+    }
+
+    #[test]
+    fn counts_what_is_the_same() {
+        let row = |y: i32, name: &str, answers: &str| -> Vec<El> {
+            let cells = std::iter::once(name.to_string()).chain(answers.chars().map(String::from));
+            cells.enumerate().map(|(i, c)| El { id: i as u32 + 1, kind: "DataItem".into(), name: c, rect: Rect { x: i as i32 * 90, y, w: 80, h: 30 }, ..Default::default() }).collect()
+        };
+        let els = [row(0, "Answer key", "BDAC"), row(40, "Ana", "BDAC"), row(80, "Jonas", "ABAC")].concat();
+        let read = vec![vec!["Student | Q1 | Q2 | Q3 | Q4".to_string(), "Zoe | b | D | C | C".into(), "Some text".into()]];
+        let all = compare(&read, &els, "answer key").unwrap();
+        assert!(all.contains("of the 4 cells") && all.ends_with("3 in all: Zoe: 3; Ana: 4; Jonas: 2."), "{all}");
+        assert!(compare(&read, &els, "Solutions").is_err());
+        // Without being asked, if there is a key. A row at the edge of the window may be text only.
+        let mut edge = els.clone();
+        edge[10..].iter_mut().for_each(|e| e.kind = "Text".into());
+        assert_eq!(marked(&read, &edge), Some(all));
+        assert!(marked(&[], &els[5..]).is_none() && marked(&[vec!["Key figures | up | 3".into(), "Sales | up | 4".into()]], &[]).is_none());
+        // The other way round: a column for everyone.
+        let across = vec![["Question | Key | Ana | Ben", "1 | B | B | A", "2 | D | D | D"].map(String::from).to_vec()];
+        assert!(compare(&across, &[], "Key").unwrap().ends_with("Ana: 2; Ben: 1."));
+        // A spreadsheet names its cells after their place, and has a lot of empty ones.
+        let cell = |x: i32, y: i32, name: &str, value: &str| El { kind: "DataItem".into(), name: name.into(), value: value.into(), rect: Rect { x: x * 90, y: y * 30, w: 80, h: 28 }, ..Default::default() };
+        let mut xl: Vec<El> = ["A", "B", "C", "D", "E"].iter().enumerate().map(|(x, n)| cell(x as i32 + 1, 0, n, "")).collect();
+        for (y, row) in [["Key", "B", "D", ""], ["Ana", "B", "D", ""], ["Ben", "B", "", ""], ["", "", "", ""]].iter().enumerate() {
+            let y = y as i32 + 1;
+            xl.push(cell(0, y, &y.to_string(), ""));
+            xl.extend(row.iter().enumerate().map(|(x, v)| cell(x as i32 + 1, y, &format!("{}{y}", ["A", "B", "C", "D"][x]), v)));
+        }
+        assert_eq!(eyes::sheet(&xl).unwrap().into_iter().map(sheet_line).collect::<Vec<_>>(), ["A1: Key | B1: B | C1: D", "A2: Ana | B2: B | C2: D", "A3: Ben | B3: B"]);
+        assert!(compare(&[], &xl, "Key").unwrap().ends_with("Ana: 2; Ben: 1."));
+        assert!(!goes_on_below(&xl) && goes_on_below(&xl[..xl.len() - 5]) && !goes_on_below(&els));
+        assert!(eyes::sheet(&els).is_none());
+        // In one line each, both for the model and for what it read before.
+        assert_eq!(reading(None, &els)[2], "Jonas | A | B | A | C");
+        let often = [("C".to_string(), 9)].into();
+        assert_eq!(row_line(&els[5..10], &often), r#"Row 1 "Ana" | 2 "B" | 3 "D" | 4 "A" | C"#);
+    }
 
     #[test]
     fn knows_the_rows_of_a_list() {

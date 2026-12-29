@@ -73,6 +73,8 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         then: Option<String>,
     },
+    /// Counts for every row of a table how much of it is the same as in the row called `with`.
+    Compare { with: String },
     /// Goes on only once this text is on screen.
     Expect { t: String },
     /// Asks for a screenshot.
@@ -94,7 +96,7 @@ impl Action {
     pub fn acts(&self) -> bool {
         !matches!(
             self,
-            Action::Plan { .. } | Action::Think { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
+            Action::Plan { .. } | Action::Think { .. } | Action::Wait { .. } | Action::Expect { .. } | Action::Compare { .. } | Action::Look {} | Action::Ask { .. } | Action::Done { .. } | Action::Fail { .. }
         )
     }
 }

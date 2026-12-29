@@ -166,6 +166,12 @@ impl Bus {
             return f64::try_from(v).ok().map(|v| ((v * 1000.0).round() / 1000.0).to_string());
         }
         let own = self.text(n, 200).await;
+        // A cell may only hold the thing that has the text.
+        if own.as_ref().is_none_or(|t| hollow(t)) && self.ask::<u32>(n, ACCESSIBLE, "GetRole", &()).await == Some(56) {
+            let inside = self.children(n).await;
+            let said: Vec<String> = join_all(inside.iter().take(10).map(|c| self.facts(c))).await.into_iter().flatten().map(|f| f.name).filter(|t| !t.is_empty()).collect();
+            return (!said.is_empty()).then(|| said.join(" "));
+        }
         if own.as_ref().is_some_and(|t| !hollow(t)) || self.ask::<u32>(n, ACCESSIBLE, "GetRole", &()).await != Some(11) {
             return own.filter(|t| !hollow(t));
         }
@@ -267,7 +273,7 @@ impl Bus {
                 } else if let (Some(k), Some(r)) = (k.filter(|k| *k != "Text" || text), r.intersect(&area)) {
                     let mut e = describe(&f, k, shift);
                     e.rect = r;
-                    if matches!(k, "Edit" | "ComboBox" | "Slider") && !e.password {
+                    if (matches!(k, "Edit" | "ComboBox" | "Slider") || crate::eyes::has_place(&e)) && !e.password {
                         fields.push((key.clone(), node.clone()));
                     }
                     all.insert(key.clone(), (e, node));
@@ -286,6 +292,10 @@ impl Bus {
             }
             level = next;
         }
+        // The cells of a spreadsheet say it all: not their rows as well, nor the text in them.
+        let cells: std::collections::HashSet<Vec<u32>> = all.iter().filter(|(_, (e, _))| crate::eyes::has_place(e)).map(|(k, _)| k.clone()).collect();
+        let rows: std::collections::HashSet<Vec<u32>> = cells.iter().map(|k| k[..k.len() - 1].to_vec()).collect();
+        all.retain(|k, (e, _)| !(e.kind == "ListItem" && rows.contains(k) || e.kind == "Text" && (1..k.len()).any(|n| cells.contains(&k[..n]))));
         let mut list: Vec<_> = all.into_iter().collect();
         list.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, (e, n)) in list {
@@ -293,7 +303,7 @@ impl Bus {
         }
         if let Some(view) = page {
             away.sort_by(|a, b| a.0.cmp(&b.0));
-            let values = join_all(away.iter().map(|(_, e, n)| async move { if matches!(e.kind.as_str(), "Edit" | "ComboBox" | "Slider") { self.value(n).await } else { None } })).await;
+            let values = join_all(away.iter().map(|(_, e, n)| async move { if matches!(e.kind.as_str(), "Edit" | "ComboBox" | "Slider") || crate::eyes::has_place(e) { self.value(n).await } else { None } })).await;
             let rest = away.into_iter().zip(values).map(|((_, e, n), v)| (El { value: v.unwrap_or(e.value.clone()), ..e }, n)).collect();
             found.add_away(rest, view);
         }
@@ -342,6 +352,7 @@ fn describe(f: &Facts, kind: &str, shift: (i32, i32)) -> El {
         enabled: f.is(SENSITIVE),
         password: f.role == 40,
         away: 0,
+        more: false,
     }
 }
 

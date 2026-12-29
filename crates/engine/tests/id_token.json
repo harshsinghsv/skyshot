@@ -1,0 +1,13 @@
+{
+ "token": "eyJhbGciOiAiUlMyNTYiLCAia2lkIjogImsxIn0.eyJpc3MiOiAiaHR0cHM6Ly9hdXRoLm9wZW5haS5jb20iLCAiYXVkIjogIm9haWFwcF8xIiwgIm5vbmNlIjogIm4xIiwgInN1YiI6ICJ1c2VyLTEiLCAiZW1haWwiOiAiYUBleGFtcGxlLmNvbSIsICJleHAiOiA0MDAwMDAwMDAwfQ.Wqe6cQWuUkhaZLZDBVzdlvwT_9E0cGNh86tsuNJf_h-r54_1dpBTkR4n4n_5qfVK5Ih3hjeiJfDX8rLHd2kNzFSuem6vgAd4Csvqnlf2mgY4gpExScVx9RMPQxG-DIoPf8zs6eXofhoTG-1rxrbgULiBZ3wQpA2iPWsymk5Uc5Yki7e-LHcENBDsTxF7F7MbjKMBKCcgJzXrVsKxOgOKsFfuRMmvpXwuPCEoKjGCUiavKmymAlCVsCRU0MK5lPDFvHLHTymFiV4MoZSOrjHKghwFAlLJ99szGGrltcq7IFgqH1Wl4GcK_hXRpgKXW7DCpn2uanE8yggQ6BxZ4ci-Ig",
+ "keys": {
+  "keys": [
+   {
+    "kty": "RSA",
+    "kid": "k1",
+    "n": "uczfo5-_SagjMlBv5GbtKeMoiqlAN762m2FZzjBbSTEC5FN0S2YrkoBD5kgNSkmyNykpcdU4cB68tJFO8rYL4TeB2w3c-uwzUhHTbEatr7am9cPsPnnw9rOs6_VDm6oYH9F99E4a8tebZXKzkXDVQ7_ym6GESqIXNtRs1xI4UYlZGx_zaq33CjeMdwGeA8wHMwcHZRuBOg3POUTXBT34OxB87i7dAjJBY8OFjA9hw2WhxdZQlqz2zMJNjK5UGAyQHlpi1KmF7uWMJl7xYz4roXF7uMWJEz83nuKonYHff2-s8veTZa4bRqMhE37ZSw5sAHULbOIrYhHDi89y7WRugw",
+    "e": "AQAB"
+   }
+  ]
+ }
+}

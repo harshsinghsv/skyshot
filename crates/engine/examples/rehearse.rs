@@ -41,6 +41,7 @@ async fn main() {
             match e {
                 Event::Voice { phase: "transcribing" } => (quiet, pieces) = (at, pieces + 1),
                 Event::Heard { text } => did.push((text, (at - quiet).as_secs_f64() + 0.64)),
+                Event::Plan { text } => print!("[{text} at {:.1} s] ", began.elapsed().as_secs_f64()),
                 Event::Unnamed { .. } => note = "not for SkyShot".into(),
                 Event::Error { message } => note = message,
                 _ => {}

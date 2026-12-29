@@ -13,12 +13,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc::Sender;
 
+use crate::chatgpt;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Wire {
     OpenAi,
     Anthropic,
     Gemini,
+    /// OpenAI's newer format, the only one a ChatGPT plan works with.
+    Responses,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,15 +35,18 @@ pub struct Preset {
     /// Where the user gets a key. Empty for local servers.
     pub key_url: &'static str,
     pub local: bool,
+    /// The user signs in instead of pasting a key.
+    pub sign_in: bool,
     /// Speech-to-text model on the same account, if it offers one.
     pub stt: &'static str,
 }
 
 const fn p(id: &'static str, name: &'static str, wire: Wire, base: &'static str, env: &'static str, key_url: &'static str, stt: &'static str) -> Preset {
-    Preset { id, name, wire, base, env, key_url, local: key_url.is_empty(), stt }
+    Preset { id, name, wire, base, env, key_url, local: key_url.is_empty(), sign_in: false, stt }
 }
 
 pub const PRESETS: &[Preset] = &[
+    Preset { sign_in: true, ..p(chatgpt::ID, "ChatGPT", Wire::Responses, "https://api.openai.com/v1", "", "https://chatgpt.com/settings/usage", "") },
     p("anthropic", "Anthropic", Wire::Anthropic, "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "https://platform.claude.com/settings/keys", ""),
     p("openai", "OpenAI", Wire::OpenAi, "https://api.openai.com/v1", "OPENAI_API_KEY", "https://platform.openai.com/api-keys", "gpt-4o-mini-transcribe"),
     p("google", "Google Gemini", Wire::Gemini, "https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY", "https://aistudio.google.com/apikey", "gemini-flash-latest"),
@@ -180,6 +187,11 @@ pub async fn prewarm(base: &str) {
     }
 }
 
+/// Gets everything ready for the first request to this model.
+pub async fn prepare(m: &Model) {
+    let _ = tokio::join!(prewarm(&m.base), pass(m, None));
+}
+
 /// What we've learned about a model: which reasoning option it accepts and what it rejects.
 #[derive(Clone, Copy, Default)]
 struct Quirks {
@@ -199,7 +211,7 @@ fn effort_options(wire: Wire, model: &str, e: Effort) -> Vec<Value> {
     match wire {
         // Told not to think, Inkling thinks for longer than when told to think a little.
         Wire::OpenAi if e == Effort::Instant && model.contains("inkling") => vec![json!("low"), json!("minimal")],
-        Wire::OpenAi => match e {
+        Wire::OpenAi | Wire::Responses => match e {
             Effort::Instant => vec![json!("none"), json!("minimal"), json!("low")],
             Effort::Balanced => vec![json!("low")],
             Effort::Deep => vec![json!("high"), json!("medium")],
@@ -245,8 +257,26 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
             }
             b
         }
-        Wire::Anthropic => {
+        Wire::Responses => {
             let list: Vec<Value> = msgs
+                .iter()
+                .map(|msg| {
+                    let (role, kind) = if msg.role == Role::User { ("user", "input_text") } else { ("assistant", "output_text") };
+                    let mut c = vec![json!({"type": kind, "text": words(msg)})];
+                    if let Some(b64) = image(msg) {
+                        c.push(json!({"type": "input_image", "image_url": format!("data:image/jpeg;base64,{b64}")}));
+                    }
+                    json!({"role": role, "content": c})
+                })
+                .collect();
+            let mut b = json!({"model": m.name, "instructions": system, "input": list, "stream": true, "store": false});
+            if let Some(e) = effort {
+                b["reasoning"] = json!({"effort": e});
+            }
+            b
+        }
+        Wire::Anthropic => {
+            let mut list: Vec<Value> = msgs
                 .iter()
                 .map(|msg| {
                     let role = if msg.role == Role::User { "user" } else { "assistant" };
@@ -258,6 +288,13 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
                     json!({"role": role, "content": c})
                 })
                 .collect();
+            // What it has read before can come from a cache: the rules, and the conversation up to
+            // the newest message. Not that one, because its screen is cut out on the next turn.
+            let keep = json!({"type": "ephemeral"});
+            if let Some(settled) = list.iter_mut().rev().nth(1).and_then(|l| l["content"].as_array_mut()).and_then(|c| c.last_mut()) {
+                settled["cache_control"] = keep.clone();
+            }
+            let system = json!([{"type": "text", "text": system, "cache_control": keep}]);
             let mut b = json!({"model": m.name, "system": system, "messages": list, "stream": true, "max_tokens": 16000});
             if let Some(e) = effort {
                 b["output_config"] = json!({"effort": e});
@@ -293,7 +330,7 @@ fn body(m: &Model, system: &str, msgs: &[Msg], effort: Option<&Value>, q: Quirks
 fn auth(req: reqwest::RequestBuilder, m: &Model) -> reqwest::RequestBuilder {
     match m.wire {
         Wire::OpenAi if m.key.is_empty() => req,
-        Wire::OpenAi => req.bearer_auth(&m.key),
+        Wire::OpenAi | Wire::Responses => req.bearer_auth(&m.key),
         Wire::Anthropic => req.header("x-api-key", &m.key).header("anthropic-version", "2023-06-01"),
         Wire::Gemini => req.header("x-goog-api-key", &m.key),
     }
@@ -310,11 +347,29 @@ fn error_text(raw: &str) -> String {
 fn explain(status: u16, raw: &str, m: &Model) -> anyhow::Error {
     let name = preset(&m.provider).map_or("The provider", |p| p.name);
     let detail = error_text(raw);
+    if m.provider == chatgpt::ID {
+        let code = serde_json::from_str::<Value>(raw).ok().and_then(|v| v["error"]["code"].as_str().map(String::from)).unwrap_or_default();
+        return plan_trouble(status, &code, &detail);
+    }
     match status {
         401 | 403 => anyhow!("{name} rejected the API key. Check it in Settings. ({detail})"),
         404 => anyhow!("{name} doesn't have a model called \"{}\". Pick another one. ({detail})", m.name),
         429 => anyhow!("{name} says you've hit a rate or credit limit. ({detail})"),
         _ => anyhow!("{name} returned an error ({status}): {detail}"),
+    }
+}
+
+/// Why a ChatGPT plan can't be used right now, in words that say what to do about it.
+fn plan_trouble(status: u16, code: &str, detail: &str) -> anyhow::Error {
+    match (status, code.strip_prefix("subscription_sharing_").unwrap_or(code)) {
+        (_, "usage_limit_exceeded") => anyhow!("Your ChatGPT plan has reached its usage limit for now. See it under ChatGPT in Settings, or pick another model."),
+        (_, "user_not_eligible") => anyhow!("This ChatGPT account can't be used in other apps. Pick another model in Settings. ({detail})"),
+        (_, "usage_unavailable" | "user_unavailable") => anyhow!("ChatGPT returned an error (503): {detail}"),
+        (401, _) => anyhow!("{}", chatgpt::SIGNED_OUT),
+        (403, _) => anyhow!("ChatGPT didn't allow this. ({detail})"),
+        (429, _) => anyhow!("ChatGPT says you've hit a rate or credit limit. ({detail})"),
+        (0, _) => anyhow!("{detail}"),
+        _ => anyhow!("ChatGPT returned an error ({status}): {detail}"),
     }
 }
 
@@ -404,7 +459,14 @@ fn thinks(wire: Wire, v: &Value) -> bool {
         Wire::OpenAi => ["reasoning_content", "reasoning"].iter().any(|k| has(&v["choices"][0]["delta"][*k])),
         Wire::Anthropic => v["delta"]["type"] == "thinking_delta" || v["content_block"]["type"] == "thinking",
         Wire::Gemini => v["candidates"][0]["content"]["parts"][0]["thought"] == true,
+        Wire::Responses => v["type"].as_str().is_some_and(|t| t.starts_with("response.reasoning")) || v["item"]["type"] == "reasoning",
     }
+}
+
+/// The model with what it takes to get in: for a ChatGPT plan, a pass that lasts an hour.
+async fn pass(m: &Model, refused: Option<&str>) -> Result<Model> {
+    let key = if m.provider == chatgpt::ID && !is_local(&m.base) { chatgpt::token(refused).await? } else { m.key.clone() };
+    Ok(Model { key, ..m.clone() })
 }
 
 /// Streams the reply's text into `tx`, and an empty piece as long as the model thinks. Dropping the receiver cancels the request.
@@ -414,16 +476,19 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
     let mut q = quirks().lock().get(&qkey).copied().unwrap_or_default();
     let url = match m.wire {
         Wire::OpenAi => format!("{}/chat/completions", m.base),
+        Wire::Responses => format!("{}/responses", m.base),
         Wire::Anthropic => format!("{}/messages", m.base),
         Wire::Gemini => format!("{}/models/{}:streamGenerateContent?alt=sse", m.base, m.name),
     };
 
+    let mut pass = pass(m, None).await?;
+    let mut renewed = false;
     let mut transient = 0;
     let mut stalls = 0;
     let mut blind = false;
     'attempt: loop {
         let resp = loop {
-            let req = auth(http(&url).post(&url), m).json(&body(m, system, msgs, options.get(q.effort_idx), q));
+            let req = auth(http(&url).post(&url), &pass).json(&body(m, system, msgs, options.get(q.effort_idx), q));
             let resp = match req.send().await {
                 Ok(r) => r,
                 Err(e) if e.is_connect() && is_local(&m.base) => {
@@ -443,6 +508,11 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
             let status = resp.status().as_u16();
             if resp.status().is_success() {
                 break resp;
+            }
+            if status == 401 && !renewed && m.provider == chatgpt::ID {
+                renewed = true;
+                pass = self::pass(m, Some(&pass.key)).await?;
+                continue;
             }
             if status == 429 {
                 *crowded().lock() = Some(Instant::now());
@@ -506,7 +576,7 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
 
         let mut bytes = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
-        let (mut sent, mut full) = (false, false);
+        let (mut sent, mut full, mut whole) = (false, false, m.wire != Wire::Responses);
         while let Some(chunk) = bytes.next().await {
             match chunk {
                 Ok(c) => buf.extend_from_slice(&c),
@@ -529,6 +599,7 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                     continue 'attempt;
                 }
                 full |= out_of_room(m.wire, &v);
+                whole |= v["type"] == "response.completed" || v["type"] == "response.incomplete";
                 // Nothing to read, but it's a sign that this one is at work.
                 if !sent && thinks(m.wire, &v) && tx.send(String::new()).await.is_err() {
                     return Ok(());
@@ -540,6 +611,13 @@ pub async fn stream(m: &Model, system: &str, msgs: &[Msg], effort: Effort, tx: S
                     }
                 }
             }
+        }
+        if !whole {
+            if !sent && transient < 2 {
+                transient += 1;
+                continue 'attempt;
+            }
+            bail!("The model's reply was cut off");
         }
         if full && !sent {
             bail!("{} spent its whole reply thinking and never got to act. Try the Instant setting or another model.", m.name);
@@ -559,16 +637,26 @@ fn out_of_room(wire: Wire, v: &Value) -> bool {
     match wire {
         Wire::OpenAi => v["choices"][0]["finish_reason"] == "length",
         Wire::Anthropic => v["delta"]["stop_reason"] == "max_tokens",
+        Wire::Responses => v["type"] == "response.incomplete",
         Wire::Gemini => v["candidates"][0]["finishReason"] == "MAX_TOKENS",
     }
 }
 
 fn delta(m: &Model, v: &Value) -> Result<Option<String>> {
+    if m.wire == Wire::Responses {
+        let e = if v["type"] == "error" && v["error"].is_null() { v } else if v["type"] == "response.failed" { &v["response"]["error"] } else { &v["error"] };
+        if !e.is_null() {
+            let detail = e["message"].as_str().unwrap_or("The model couldn't finish its reply.");
+            return Err(plan_trouble(0, e["code"].as_str().unwrap_or(""), detail));
+        }
+        let ours = v["type"] == "response.output_text.delta";
+        return Ok(v["delta"].as_str().filter(|_| ours).map(String::from));
+    }
     if !v["error"].is_null() {
         bail!("{}", error_text(&v.to_string()));
     }
     Ok(match m.wire {
-        Wire::OpenAi => v["choices"][0]["delta"]["content"].as_str().map(String::from),
+        Wire::OpenAi | Wire::Responses => v["choices"][0]["delta"]["content"].as_str().map(String::from),
         Wire::Anthropic => {
             if v["delta"]["stop_reason"] == "refusal" {
                 bail!("The model declined this request.");
@@ -588,8 +676,9 @@ fn delta(m: &Model, v: &Value) -> Result<Option<String>> {
 
 /// The provider's live model list, so the picker is never out of date.
 pub async fn list_models(m: &Model) -> Result<Vec<String>> {
+    let m = &pass(m, None).await?;
     let url = match m.wire {
-        Wire::OpenAi => format!("{}/models", m.base),
+        Wire::OpenAi | Wire::Responses => format!("{}/models", m.base),
         Wire::Anthropic => format!("{}/models?limit=100", m.base),
         Wire::Gemini => format!("{}/models?pageSize=200", m.base),
     };
@@ -613,6 +702,11 @@ pub async fn list_models(m: &Model) -> Result<Vec<String>> {
             .filter_map(|m| m["name"].as_str())
             .map(|n| n.trim_start_matches("models/").to_string())
             .collect(),
+        // In OpenAI's own order, best first.
+        Wire::Responses => {
+            let shown = v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list");
+            return Ok(shown.filter_map(|m| m["slug"].as_str()).map(String::from).collect());
+        }
         _ => v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(String::from).collect(),
     };
     const NOT_CHAT: &[&str] = &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "image", "imagen", "veo", "sora", "audio", "realtime", "guard", "rerank", "aqa", "orpheus", "nvclip", "detector", "gliner", "riva"];
@@ -710,7 +804,7 @@ async fn transcribe_once(m: &Model, wav: Vec<u8>) -> Result<String> {
                 ]}],
             }))
         }
-        Wire::Anthropic => bail!("This provider has no speech-to-text"),
+        Wire::Anthropic | Wire::Responses => bail!("This provider has no speech-to-text"),
     }
     .timeout(Duration::from_secs(20))
     .send()
@@ -808,6 +902,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn speaks_the_format_a_chatgpt_plan_needs() {
+        const DONE: &str = "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"hm\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n";
+        const SPENT: &str = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"no\"}}}\n\n";
+        const HALF: &str = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"he\"}\n\n";
+        async fn ask(name: &str, replies: Vec<String>) -> (Result<String>, Vec<Value>) {
+            let (base, server) = serve(replies).await;
+            let m = Model { provider: "chatgpt".into(), wire: Wire::Responses, base, key: "k".into(), name: name.into() };
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            let msgs = [(Role::User, Some("QUJD")), (Role::Assistant, None), (Role::User, None)].map(|(role, i)| Msg { role, text: "t".into(), image: i.map(String::from) });
+            let r = stream(&m, "rules", &msgs, Effort::Instant, tx).await;
+            let mut out = String::new();
+            while let Some(t) = rx.recv().await {
+                out.push_str(&t);
+            }
+            (r.map(|_| out), server.await.unwrap().iter().map(|b| serde_json::from_str(b).unwrap()).collect())
+        }
+        let refused = r#"{"error":{"code":"subscription_sharing_unsupported_capability","param":"reasoning.effort","message":"no such effort"}}"#;
+        let (r, seen) = ask("t-plan", vec![reply("400 Bad Request", "", refused), reply("200 OK", "", DONE)]).await;
+        assert_eq!((r.unwrap().as_str(), seen.len()), ("hello", 2));
+        let b = &seen[0];
+        assert!(b["store"] == false && b["stream"] == true && b["instructions"] == "rules");
+        assert_eq!((&b["input"][0]["content"][1]["image_url"], &b["input"][1]["content"][0]["type"]), (&json!("data:image/jpeg;base64,QUJD"), &json!("output_text")));
+        assert_eq!((&b["reasoning"]["effort"], &seen[1]["reasoning"]["effort"]), (&json!("none"), &json!("minimal")));
+        // OpenAI refuses requests with these.
+        assert!(["max_output_tokens", "temperature", "user", "metadata", "previous_response_id"].iter().all(|k| b.get(*k).is_none()));
+        // Out of allowance: said once, and not tried again.
+        let e = ask("t-spent", vec![reply("200 OK", "", SPENT)]).await.0.unwrap_err();
+        assert!(e.to_string().contains("usage limit") && !passing(&e), "{e}");
+        let raw = r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"no"}}"#;
+        let (e, seen) = ask("t-spent2", vec![reply("429 Too Many Requests", "", raw)]).await;
+        assert!(e.unwrap_err().to_string().contains("usage limit") && seen.len() == 1);
+        // A reply counts only when it says it's complete.
+        assert!(passing(&ask("t-half", vec![reply("200 OK", "", HALF)]).await.0.unwrap_err()));
+    }
+
+    #[tokio::test]
     async fn asks_again_when_the_connection_drops_before_any_words() {
         let dropped = "HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n: hold on\n\n".to_string();
         let (r, seen) = talk("t-drop", vec![dropped, reply("200 OK", "", HELLO)]).await;
@@ -890,6 +1020,20 @@ mod tests {
         let busy = |s: &str| reply("429 Too Many Requests", &format!("retry-after: {s}\r\n"), "{\"error\":\"slow down\"}");
         assert_eq!(talk("t-429", vec![busy("0"), reply("200 OK", "", HELLO)]).await.0.unwrap(), "hello");
         assert!(talk("t-429b", vec![busy("3600")]).await.0.unwrap_err().to_string().contains("slow down"));
+    }
+
+    #[test]
+    fn lets_claude_keep_what_no_longer_changes() {
+        let m = Model { provider: "anthropic".into(), wire: Wire::Anthropic, base: String::new(), key: String::new(), name: "claude".into() };
+        let say = |role, text: &str| Msg { role, text: text.into(), image: None };
+        let marks = |msgs: &[Msg]| {
+            let b = body(&m, "rules", msgs, None, Quirks::default());
+            assert_eq!(b["system"][0]["text"], "rules");
+            assert!(b["system"][0]["cache_control"].is_object());
+            b["messages"].as_array().unwrap().iter().map(|x| x["content"][0]["cache_control"].is_object()).collect::<Vec<_>>()
+        };
+        assert_eq!(marks(&[say(Role::User, "go")]), [false]);
+        assert_eq!(marks(&[say(Role::User, "go"), say(Role::Assistant, "click"), say(Role::User, "SCREEN")]), [false, true, false]);
     }
 
     #[tokio::test]

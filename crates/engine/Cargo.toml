@@ -14,10 +14,14 @@ futures-util = "0.3"
 nnnoiseless = { version = "0.5", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 parking_lot = "0.12"
+ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "json", "stream", "multipart", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
+libloading = "0.9"
+bzip2 = "0.6"
+tar = "0.4"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

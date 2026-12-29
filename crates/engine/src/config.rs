@@ -61,6 +61,48 @@ fn slot<T: Send>(provider: &str, f: impl FnOnce(keyring::Entry) -> T + Send) -> 
     std::thread::scope(|s| s.spawn(|| keyring::Entry::new("SkyShot", provider).ok().map(f)).join().ok().flatten())
 }
 
+/// Windows keeps at most 1280 letters in one place, and sign-ins can be longer.
+const PIECE: usize = 1000;
+
+fn piece(name: &str, i: usize) -> String {
+    if i == 0 { name.into() } else { format!("{name}.{i}") }
+}
+
+pub(crate) fn long_secret(name: &str) -> String {
+    let mut all = String::new();
+    for i in 0.. {
+        let part = slot(&piece(name, i), |e| e.get_password().ok()).flatten().unwrap_or_default();
+        all.push_str(&part);
+        if part.len() < PIECE {
+            break;
+        }
+    }
+    all
+}
+
+/// Only for plain ASCII. An empty `value` removes it.
+pub(crate) fn set_long_secret(name: &str, value: &str) -> Result<()> {
+    if !value.is_ascii() {
+        bail!("Couldn't save the sign-in.");
+    }
+    // The last piece is always a short one, which is how reading knows where to stop.
+    let ends = value.len() / PIECE;
+    for i in (0..=ends).rev() {
+        let part = &value[i * PIECE..value.len().min((i + 1) * PIECE)];
+        let done = slot(&piece(name, i), |e| if part.is_empty() { let _ = e.delete_credential(); Ok(()) } else { e.set_password(part) });
+        if !matches!(done, Some(Ok(()))) {
+            bail!("Couldn't use {} to save the sign-in.", crate::sys::KEY_STORE);
+        }
+    }
+    // What a longer one left behind.
+    for i in ends + 1.. {
+        if slot(&piece(name, i), |e| e.delete_credential().is_ok()) != Some(true) {
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub fn key(provider: &str) -> String {
     if let Some(k) = slot(provider, |e| e.get_password().ok()).flatten().filter(|k| !k.is_empty()) {
         return k;
@@ -140,6 +182,9 @@ impl Config {
         }
         let base = tidy_base(base, p.local)?;
         let key = key(provider);
+        if key.is_empty() && p.sign_in {
+            bail!("Sign in to {} in Settings.", p.name);
+        }
         if key.is_empty() && !p.local {
             bail!("Add your {} key in Settings.", p.name);
         }
@@ -155,9 +200,18 @@ impl Config {
         Ok(m)
     }
 
+    /// Whether speech is worked out on this computer. It is as soon as that has been downloaded,
+    /// unless the user picked a service.
+    pub fn hears_here(&self) -> bool {
+        (self.stt_provider.is_empty() || self.stt_provider == crate::local::ID) && crate::local::installed()
+    }
+
     /// Speech services that can be used right now, best first. Picking one in Settings leaves
     /// only that one; otherwise each key that can do it is a backup for the one before.
     pub fn speech(&self) -> Result<Vec<Model>> {
+        if self.stt_provider == crate::local::ID {
+            bail!("Download speech for this computer under Voice in Settings first.");
+        }
         if !self.stt_provider.is_empty() {
             return Ok(vec![self.speaker(&self.stt_provider)?]);
         }
@@ -216,6 +270,19 @@ mod tests {
         c.adopt_nvidia();
         assert_eq!((c.provider.as_str(), c.models["nvidia"].as_str()), ("nvidia", "minimaxai/minimax-m3.1-flash"));
         assert!(!c.models.contains_key("custom") && !c.bases.contains_key("custom"));
+    }
+
+    /// Uses the real key store, so it only runs when asked for.
+    #[test]
+    #[ignore]
+    fn long_secrets_come_back_whole() {
+        const N: &str = "skyshot-self-test";
+        for len in [2500, 3000, 1000, 999, 5, 0] {
+            let v: String = (0..len).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+            set_long_secret(N, &v).unwrap();
+            assert!(long_secret(N) == v, "{len}");
+        }
+        assert!((0..5).all(|i| slot(&piece(N, i), |e| e.get_password().is_err()) == Some(true)));
     }
 
     #[test]

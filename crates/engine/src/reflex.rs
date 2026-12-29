@@ -162,6 +162,28 @@ pub fn intent(text: &str) -> Option<Intent> {
     })
 }
 
+/// What to open while the sentence is still being said: "open YouTube and search...". Only once a
+/// word after the name shows that the name is complete, and only things that do no harm if the
+/// rest turns out differently.
+pub fn ahead(text: &str) -> Option<Action> {
+    let t = tidy(text);
+    let (i, sep) = [", and then ", ", and ", ", then ", " and then ", " and ", " then ", " aur "].iter().filter_map(|s| find_ci(t, s).map(|i| (i, *s))).min_by_key(|(i, _)| *i)?;
+    if t[i + sep.len()..].trim().is_empty() {
+        return None;
+    }
+    opens(&t[..i])
+}
+
+/// What a request opens, if that is all it does. A search is more than that.
+pub fn opens(text: &str) -> Option<Action> {
+    let t = tidy(text);
+    single(t).filter(|a| match a {
+        Action::Open { .. } => true,
+        Action::Url { .. } => after(t, &["search ", "google ", "look up "]).is_none(),
+        _ => false,
+    })
+}
+
 pub fn plan(text: &str) -> Option<Vec<Action>> {
     let t = tidy(text);
     if t.is_empty() || t.len() > 160 {
@@ -246,6 +268,18 @@ mod tests {
         assert_eq!(plan("go to youtube"), Some(vec![Action::Url { u: "https://www.youtube.com".into() }]));
         assert_eq!(plan("Undo that!"), Some(vec![Action::Key { k: if cfg!(target_os = "macos") { "cmd+z" } else { "ctrl+z" }.into() }]));
         assert_eq!(plan("open downloads and type \"Hello There\"").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn opens_ahead_only_what_is_certain() {
+        let youtube = Some(Action::Url { u: "https://www.youtube.com".into() });
+        assert_eq!(ahead("Open YouTube and search"), youtube);
+        assert_eq!(ahead("please go to youtube, then find"), youtube);
+        assert_eq!(ahead("open downloads and"), None, "the rest hasn't begun");
+        assert_eq!(ahead("open downloads and find the"), Some(Action::Open { app: "Downloads".into() }).map(|_| Action::Open { app: "downloads".into() }));
+        for t in ["open YouTube", "open YouTube music", "don't open YouTube and do", "search for cats and dogs", "google cats and dogs", "undo that and then", "open the email from John and reply", "close this and open YouTube now"] {
+            assert_eq!(ahead(t), None, "{t}");
+        }
     }
 
     #[test]

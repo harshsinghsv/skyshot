@@ -23,6 +23,8 @@ export interface Preset {
   base: string;
   key_url: string;
   local: boolean;
+  /** Signs in with an account instead of a key. */
+  sign_in: boolean;
   stt: string;
 }
 
@@ -39,6 +41,12 @@ export interface Snapshot {
   voice: boolean;
   /** Id of the service that turns speech into text. Empty when none is set up. */
   voice_by: string;
+  /** Whose ChatGPT plan is in use. */
+  account: string;
+  /** Speech is worked out on this computer, once it's downloaded. */
+  speech_here: boolean;
+  /** How big a download that is, in MB. */
+  speech_size: number;
 }
 
 export type RunState = "thinking" | "acting" | "paused" | "yielded" | "hearing" | "approval";
@@ -56,6 +64,7 @@ export type EngineEvent =
   | { type: "voice"; phase: VoicePhase }
   | { type: "level"; v: number }
   | { type: "heard"; text: string }
+  | { type: "words"; text: string }
   | { type: "unnamed"; name_only: boolean }
   | { type: "error"; message: string };
 
@@ -72,6 +81,8 @@ export const api = {
   snapshot: () => invoke<Snapshot>("snapshot"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
   connect: (provider: string, key: string) => invoke<string[]>("connect", { provider, key }),
+  signIn: () => invoke<string[]>("sign_in"),
+  signInCancel: () => invoke<void>("sign_in_cancel"),
   disconnect: (provider: string) => invoke<void>("disconnect", { provider }),
   submit: (text: string) => invoke<void>("submit", { text }),
   stop: () => invoke<void>("stop"),
@@ -84,6 +95,10 @@ export const api = {
   fit: (width: number, height: number) => invoke<boolean>("fit", { width, height }),
   hide: () => invoke<void>("hide"),
   keyPage: (provider: string) => invoke<void>("key_page", { provider }),
+  speechGet: () => invoke<void>("speech_get"),
+  speechCancel: () => invoke<void>("speech_cancel"),
+  speechRemove: () => invoke<void>("speech_remove"),
+  onSpeech: (f: (percent: number) => void) => listen<number>("speech", (e) => f(e.payload)),
   updateCheck: () => invoke<string | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   onUpdate: (f: (percent: number) => void) => listen<number>("update", (e) => f(e.payload)),

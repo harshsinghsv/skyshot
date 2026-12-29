@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use skyshot_engine::provider::{self, Preset, PRESETS};
-use skyshot_engine::{config, sys, win, Config, Engine, Event};
+use skyshot_engine::{chatgpt, config, local, sys, win, Config, Engine, Event};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
@@ -48,6 +48,12 @@ struct Snapshot {
     voice: bool,
     /// The service that turns speech into text. Empty when none is set up.
     voice_by: String,
+    /// Whose ChatGPT plan is in use.
+    account: String,
+    /// Speech can be worked out on this computer.
+    speech_here: bool,
+    /// How big a download that is, in MB.
+    speech_size: u64,
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -146,7 +152,10 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
         version: app.package_info().version.to_string(),
         running: engine.running(),
         voice: engine.voice_on(),
-        voice_by: c.speech().ok().and_then(|l| l.into_iter().next()).map(|m| m.provider).unwrap_or_default(),
+        speech_here: local::installed(),
+        speech_size: local::MEGABYTES,
+        voice_by: if c.hears_here() { local::ID.into() } else { c.speech().ok().and_then(|l| l.into_iter().next()).map(|m| m.provider).unwrap_or_default() },
+        account: chatgpt::account(),
         config: c,
     }
 }
@@ -154,7 +163,12 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
 #[tauri::command]
 fn save_config(engine: State<Engine>, config: Config) -> Res<()> {
     config.save().map_err(|e| e.to_string())?;
+    let listener = |c: &Config| (c.hears_here(), c.stt_provider.clone());
+    let changed = listener(&engine.config()) != listener(&config);
     engine.set_config(config);
+    if changed {
+        restart_voice(&engine);
+    }
     Ok(())
 }
 
@@ -185,8 +199,27 @@ async fn connect(engine: State<'_, Engine>, provider: String, key: String) -> Re
     Ok(list)
 }
 
+/// Signs in to ChatGPT in the user's browser. Gives back the models their plan can use.
 #[tauri::command]
-fn disconnect(provider: String) -> Res<()> {
+async fn sign_in(app: AppHandle, engine: State<'_, Engine>) -> Res<Vec<String>> {
+    let done = chatgpt::sign_in(|page| Ok(app.opener().open_url(page, None::<&str>)?)).await;
+    // The browser is in front now, whichever way it went.
+    show_home(&app);
+    done.map_err(|e| e.to_string())?;
+    let m = engine.config().endpoint(chatgpt::ID).map_err(|e| e.to_string())?;
+    provider::list_models(&m).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sign_in_cancel() {
+    chatgpt::cancel();
+}
+
+#[tauri::command]
+async fn disconnect(provider: String) -> Res<()> {
+    if provider == chatgpt::ID {
+        return chatgpt::sign_out().await.map_err(|e| e.to_string());
+    }
     config::set_key(&provider, "").map_err(|e| e.to_string())
 }
 
@@ -248,6 +281,64 @@ fn fit(app: AppHandle, width: f64, height: f64) -> bool {
 fn hide(app: AppHandle) {
     if let Some(w) = window(&app) {
         let _ = w.hide();
+    }
+}
+
+/// Downloads what it takes to understand speech on this computer.
+#[tauri::command]
+async fn speech_get(app: AppHandle, engine: State<'_, Engine>) -> Res<()> {
+    let shown = std::sync::atomic::AtomicU64::new(u64::MAX);
+    local::install(|percent| {
+        if shown.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
+            let _ = app.emit("speech", percent);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    // They asked for it, so it takes over from the service picked before.
+    listen_with(&engine, local::ID)?;
+    restart_voice(&engine);
+    Ok(())
+}
+
+#[tauri::command]
+fn speech_cancel() {
+    local::cancel();
+}
+
+#[tauri::command]
+async fn speech_remove(engine: State<'_, Engine>) -> Res<()> {
+    let on = engine.voice_on();
+    engine.set_voice(false);
+    // Its files are in use until the listening thread has let go of them.
+    let mut done = local::remove();
+    for _ in 0..20 {
+        if done.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        done = local::remove();
+    }
+    if done.is_ok() && engine.config().stt_provider == local::ID {
+        listen_with(&engine, "")?;
+    }
+    if on && (engine.config().hears_here() || engine.config().speech().is_ok()) {
+        engine.set_voice(true);
+    }
+    done.map_err(|e| e.to_string())
+}
+
+fn listen_with(engine: &Engine, id: &str) -> Res<()> {
+    let c = Config { stt_provider: id.into(), stt_model: String::new(), ..engine.config() };
+    c.save().map_err(|e| e.to_string())?;
+    engine.set_config(c);
+    Ok(())
+}
+
+fn restart_voice(engine: &Engine) {
+    if engine.voice_on() {
+        engine.set_voice(false);
+        engine.set_voice(true);
     }
 }
 
@@ -341,7 +432,7 @@ fn main() {
         )
         .manage(Mutex::new(Shown { size: (160.0, 112.0), spot: None }))
         .invoke_handler(tauri::generate_handler![
-            snapshot, save_config, connect, disconnect, submit, stop, pause, approve, voice, forget, steering, fit, hide, key_page, update_check,
+            snapshot, save_config, connect, sign_in, sign_in_cancel, disconnect, submit, stop, pause, approve, voice, forget, steering, fit, hide, key_page, speech_get, speech_cancel, speech_remove, update_check,
             update_install
         ])
         .setup(|app| {

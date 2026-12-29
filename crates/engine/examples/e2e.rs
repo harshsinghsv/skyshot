@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use skyshot_engine::eyes::{El, Eyes};
+use skyshot_engine::eyes::{self, El, Eyes};
 use skyshot_engine::{win, Config, Engine, Event};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -383,6 +383,12 @@ async fn main() {
         let (s, _) = b.finish().await;
         let st = b.control("Text", "Status").name;
         b.check(&format!("asks before Delete, and \"{reply}\" is respected"), asked && st.contains("Delete") == (reply == "yes"), format!("({s}, {st:?})"));
+    }
+
+    if cfg!(target_os = "macos") {
+        let els = b.eyes.snap(vec![b.target], win::display_of(b.target), true).unwrap_or_default();
+        let rows: Vec<Vec<&str>> = eyes::rows(&els).iter().filter(|r| r.len() > 1).map(|r| r.iter().map(|e| e.name.as_str()).collect()).collect();
+        b.check("reads a table row by row", rows.contains(&vec!["Ana Torres", "B", "10"]) && rows.contains(&vec!["Dana Popescu", "D", "7"]), format!("({rows:?})"));
     }
 
     // Password fields are off limits.

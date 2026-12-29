@@ -41,6 +41,8 @@ export default function App() {
   const [toast, setToast] = useState("");
   /** What voice last understood: null for nothing new, "" when no words came through. */
   const [heard, setHeard] = useState<string | null>(null);
+  // What is being said, as it comes in.
+  const [words, setWords] = useState("");
   const [toVoice, setToVoice] = useState(false);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const mark = useRef<HTMLDivElement>(null);
@@ -118,11 +120,15 @@ export default function App() {
             if (e.phase === "hearing") {
               speechSynthesis.cancel();
               setHeard(null);
+              setWords("");
             }
             else mark.current?.style.setProperty("--level", "0");
             break;
           case "level":
             mark.current?.style.setProperty("--level", String(Math.min(1, Math.max(0, e.v))));
+            break;
+          case "words":
+            setWords(e.text);
             break;
           case "heard":
             setHeard(e.text);
@@ -217,7 +223,8 @@ export default function App() {
   }, [voice, running, state, ended, task]);
 
   const waiting = voice === "listening" && !running;
-  const reply = mode === "panel" || mode === "ask" || voice === "hearing" ? "" : toast
+  const speaking = voice === "hearing" || voice === "transcribing";
+  const reply = mode === "panel" || mode === "ask" ? "" : speaking && mode === "pill" && words ? words : voice === "hearing" ? "" : toast
     || (mode === "card" ? ""
       : heard ? `“${heard}”`
       : running ? (state === "yielded" ? "You have the mouse. I'll wait." : "")
@@ -336,7 +343,7 @@ export default function App() {
         </div>
         {running ? <button className="icon solid" title="Stop (Esc twice)" onClick={() => api.stop()}><Icon name="stop" /></button> : mic("solid")}
       </div>
-      {reply && <p className={`reply ${toast ? "bad" : ""}`} role={toast ? "alert" : "status"}>{reply}</p>}
+      {reply && <p className={`reply ${toast && reply === toast ? "bad" : ""}`} role={toast && reply === toast ? "alert" : "status"}>{reply}</p>}
       </div>
     );
   }
