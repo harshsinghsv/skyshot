@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Exam answers - School</title><script src="common.js"></script>
+<main><h1>Exam answers</h1><p>Ten questions, one point for each answer that matches the key.</p><table id="t"></table><div id="g"></div></main>
+<script>
+const KEY="BDACABDCCA";
+const T=[["Ana Torres","BDACABDCCA"],["Ben Okoro","BDACABDCCB"],["Carla Ruiz","ADACABDCCA"],["Dario Conti","BDBCABDACA"],["Elif Demir","CDACBBDCAA"],["Finn Larsen","BDACABDBCA"],["Grace Mwangi","BAACDBDCBA"],["Hugo Martin","BDACABCCCD"],["Ines Costa","BDCCABDCCA"],["Jonas Weber","ABACCBACDA"],["Kavya Nair","BDACABDCCA"],["Liam Walsh","BDDCAADCCA"],["Maya Cohen","BDACABDCAA"],["Noah Kim","DDACACDCCB"],["Olga Petrova","BCACABDDCA"],["Pablo Soto","BDACBBDCCA"],["Quinn Harper","CABDABDCCA"],["Rosa Lima","BDACABDCCC"],["Samir Haddad","BDACDDDCCA"],["Tara Singh","BDAAABDCCA"],["Umar Farouk","BBACABDCDA"],["Vera Novak","BDACABACCA"],["Wen Zhang","BDACABDCCA"],["Ximena Paz","ADBCCBDCAA"],["Yusuf Aydin","BDACABDCBA"],["Zoe Clark","BDACCBDCCA"],["Amir Rahimi","BDCCABBCCA"],["Bea Fischer","BDACABDCCD"],["Chidi Eze","CDACAADCCA"],["Dana Popescu","BDADABDCDB"]];
+const row=(c,name,answers)=>el("tr",{},el(c,{textContent:name}),...[...answers].map(x=>el(c,{textContent:x})));
+t.append(row("th","Student",["Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8","Q9","Q10"]),row("td","Answer key",KEY),...T.map(r=>row("td",...r)));
+// With ?sheet there is also a place to put the grades, the way a spreadsheet has one.
+if(location.search==="?sheet"){
+  const cells=T.map((_,i)=>["Name","Grade"].map(k=>el("input",{ariaLabel:`${k} ${i+1}`,oninput:save})));
+  function save(){report({grades:cells.map(r=>r.map(c=>c.value.trim()))})}
+  cells.flat().forEach((c,i,all)=>c.onkeydown=e=>{if(e.key==="Enter")(all[i-i%2+2]||c).focus()});
+  g.append(el("h2",{textContent:"Grades"}),el("table",{},el("tr",{},el("th",{textContent:"Name"}),el("th",{textContent:"Grade"})),...cells.map(r=>el("tr",{},...r.map(c=>el("td",{},c))))));
+}
+</script>

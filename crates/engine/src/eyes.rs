@@ -20,6 +20,10 @@ const MAX_TEXT: usize = 100;
 /// What's on the page but scrolled out of view: this many controls, and this much text.
 const MAX_AWAY: usize = 50;
 const MAX_AWAY_TEXT: usize = 3000;
+/// Tables have room of their own: a spreadsheet's toolbar would leave none for them.
+const MAX_CELLS: usize = 1500;
+/// The rows out of view: this many letters.
+const MAX_AWAY_CELLS: usize = 9000;
 
 #[derive(Debug, Clone, Default)]
 pub struct El {
@@ -33,6 +37,92 @@ pub struct El {
     pub password: bool,
     /// On the page but not in view: -1 is further up, 1 is further down.
     pub away: i8,
+    /// There is more next to this one than the list has room for.
+    pub more: bool,
+}
+
+/// Whether `b` comes right after `a` in the same row of a table.
+fn beside(a: &El, b: &El) -> bool {
+    let text = |e: &El| matches!(e.kind.as_str(), "DataItem" | "Text");
+    text(a) && text(b) && a.away == b.away && b.rect.x > a.rect.x && (a.rect.center().1 - b.rect.center().1).abs() <= 4
+}
+
+/// Whether this is a cell of a spreadsheet, which has its place as its name, such as B12.
+pub fn has_place(e: &El) -> bool {
+    let digits = e.name.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    e.kind == "DataItem" && (1..=3).contains(&(e.name.len() - digits.len())) && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Where each part of a block ends up when it's typed from the cell `start` on.
+pub fn cells_from(start: &str, text: &str) -> Vec<(String, String)> {
+    let letters = start.trim_end_matches(|c: char| c.is_ascii_digit());
+    let Ok(row) = start[letters.len()..].parse::<usize>() else { return Vec::new() };
+    let col = letters.bytes().fold(0, |n, b| n * 26 + (b.saturating_sub(b'A') as usize + 1));
+    let name = |mut n: usize| {
+        let mut s = String::new();
+        while n > 0 {
+            s.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
+            n = (n - 1) / 26;
+        }
+        s
+    };
+    let cells = text.lines().enumerate().flat_map(|(r, l)| l.split('\t').enumerate().map(move |(c, t)| (r, c, t)));
+    cells.filter(|(.., t)| !t.is_empty()).map(|(r, c, t)| (format!("{}{}", name(col + c), row + r), t.to_string())).collect()
+}
+
+/// The cells in view that don't hold what was typed into them.
+pub fn astray_cells(want: &[(String, String)], els: &[El]) -> Vec<String> {
+    let number = |s: &str| s.replace([',', ' ', '$', '€', '£', '₹'], "").parse::<f64>().ok();
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let seen: std::collections::HashMap<&str, &El> = els.iter().filter(|e| has_place(e)).map(|e| (e.name.as_str(), e)).collect();
+    want.iter()
+        .filter_map(|(at, typed)| {
+            let (typed, now) = (words(typed.trim_start_matches('\'')), words(&seen.get(at.as_str())?.value));
+            let fine = match (number(&typed), number(&now)) {
+                (Some(a), Some(b)) => a == b,
+                // The sheet works out a formula, and writes a date or a percentage its own way.
+                _ if typed.starts_with(['=', '+', '-']) || typed.starts_with(|c: char| c.is_ascii_digit()) => !now.is_empty(),
+                _ => now == typed || typed.chars().count() > 250,
+            };
+            (!fine && !typed.is_empty()).then(|| format!("{at} has \"{}\", not \"{}\"", clip(&now, 60), clip(&typed, 60)))
+        })
+        .collect()
+}
+
+/// The cells of a spreadsheet, a row at a time, as far as anything is written in it. `None` if
+/// this isn't one.
+pub fn sheet(els: &[El]) -> Option<Vec<&[El]>> {
+    // Q1 and Q2 next to each other are quarters or questions. A1 has B1 beside it.
+    let row = |e: &El| e.name.trim_start_matches(|c: char| c.is_ascii_uppercase()).to_string();
+    let starts = |r: &[El]| r.windows(2).position(|p| p.iter().all(has_place) && row(&p[0]) == row(&p[1]));
+    let all: Vec<&[El]> = rows(els).into_iter().filter_map(|r| starts(r).map(|i| &r[i..])).filter(|r| r.len() > 1).collect();
+    let wide = all.iter().filter_map(|r| r.iter().rposition(|e| !e.value.is_empty())).max().map_or(0, |i| i + 1);
+    (!all.is_empty()).then(|| all.iter().map(|r| &r[..wide.min(r.len())]).filter(|r| r.iter().any(|e| !e.value.is_empty())).collect())
+}
+
+/// The list in pieces: the rows of tables, whole, and everything else by itself.
+pub fn rows(els: &[El]) -> Vec<&[El]> {
+    let mut out: Vec<&[El]> = Vec::new();
+    let mut from = 0;
+    while from < els.len() {
+        let mut to = from + 1;
+        while to < els.len() && beside(&els[to - 1], &els[to]) {
+            to += 1;
+        }
+        // Tiles in a row can be a game. The headings of a table have its cells right below, and a
+        // row that is cut off by the edge of the window has them right above.
+        let cells = |e: &[El]| e.iter().filter(|e| e.kind == "DataItem").count() >= 2;
+        let run = &els[from..to];
+        let heads = || els.get(to..).is_some_and(|e| e.len() >= 2 && cells(&e[..2]) && beside(&e[0], &e[1]) && e[0].away == run[0].away && (0..90).contains(&(e[0].rect.y - run[0].rect.y)));
+        let follows = || out.last().is_some_and(|r| r.len() == run.len() && (r[0].rect.x - run[0].rect.x).abs() < 30 && (0..90).contains(&(run[0].rect.y - r[0].rect.y)));
+        if run.len() >= 3 && (cells(run) || heads() || follows()) {
+            out.push(run);
+        } else {
+            out.extend(run.chunks(1));
+        }
+        from = to;
+    }
+    out
 }
 
 #[derive(Debug, Clone, Default)]
@@ -51,6 +141,7 @@ enum Req {
     Typed { tx: Sender<Option<String>> },
     Focused { tx: Sender<Option<El>> },
     Forget,
+    Wake(crate::win::Win),
 }
 
 pub struct Eyes {
@@ -99,6 +190,11 @@ impl Eyes {
                             let _ = tx.send(live[first..].iter().map(|(e, _)| e.clone()).collect());
                         }
                         Req::Forget => numbers = Numbers::default(),
+                        #[cfg(target_os = "macos")]
+                        Req::Wake(w) => eyes.wake(&w),
+                        // Everywhere else apps don't have to be asked one by one.
+                        #[cfg(not(target_os = "macos"))]
+                        Req::Wake(w) => drop(w),
                         Req::Reveal { id, tx } => {
                             let _ = tx.send(live.iter().find(|(e, _)| e.id == id).is_some_and(|(_, node)| eyes.reveal(node)));
                         }
@@ -144,6 +240,11 @@ impl Eyes {
     /// Starts the numbers over, for a new task.
     pub fn forget(&self) {
         let _ = self.tx.lock().send(Req::Forget);
+    }
+
+    /// Has the app get ready to be read, so that it's done by the time there's something to do.
+    pub fn wake(&self, w: crate::win::Win) {
+        let _ = self.tx.lock().send(Req::Wake(w));
     }
 
     /// Everything on screen right now that fits `want`. Each can be used with `locate`.
@@ -295,28 +396,28 @@ pub struct Found<N> {
     pub list: Vec<(El, N)>,
     want: Option<Want>,
     texts: usize,
+    /// Cells that are in a row with others.
+    cells: usize,
 }
 
 impl<N> Default for Found<N> {
     fn default() -> Self {
-        Self { list: Vec::new(), want: None, texts: 0 }
+        Self { list: Vec::new(), want: None, texts: 0, cells: 0 }
     }
 }
 
 impl<N> Found<N> {
     pub fn full(&self) -> bool {
-        self.list.len() - self.texts >= MAX_ELEMENTS
+        self.list.len() - self.texts - self.cells >= MAX_ELEMENTS || self.cells >= MAX_CELLS
     }
 
     /// Whether everything that can be seen is wanted, and not just one thing by name.
-    #[allow(dead_code)] // The Mac doesn't read past what's in view yet
     pub fn everything(&self) -> bool {
         matches!(self.want, None | Some(Want::Reading))
     }
 
     /// Adds what's on the page above and below `view`, nearest first until there's enough of it,
     /// listed in the order it came in.
-    #[allow(dead_code)]
     pub fn add_away(&mut self, page: Vec<(El, N)>, view: Rect) {
         let end = |r: &Rect| r.y + r.h;
         let mut near: Vec<(i32, usize, El, N)> = page
@@ -331,14 +432,37 @@ impl<N> Found<N> {
             })
             .collect();
         near.sort_by_key(|(far, i, ..)| (*far, *i));
-        let (mut controls, mut text) = (0, 0);
+        let (mut controls, mut text, mut cells) = (0, 0, 0);
+        let mut before: Option<(El, bool)> = None;
+        // Whether some of what's further up, or further down, had no room.
+        let mut cut = [false; 2];
         near.retain(|(_, _, el, _)| {
+            let keep = 'keep: {
+            if el.kind == "DataItem" {
+                cells += el.name.len() + el.value.len() + 3;
+                // A row is there whole or not at all.
+                break 'keep match &before {
+                    Some((b, kept)) if beside(b, el) => *kept,
+                    _ => cells <= MAX_AWAY_CELLS,
+                };
+            }
             let part = matches!(el.kind.as_str(), "Text" | "Spinner");
             controls += !part as usize;
             text += if el.kind == "Text" { el.name.len().min(300) } else { 0 };
             if el.kind == "Text" { text <= MAX_AWAY_TEXT } else { controls <= MAX_AWAY }
+            };
+            cut[(el.away > 0) as usize] |= !keep;
+            before = Some((el.clone(), keep));
+            keep
         });
         near.sort_by_key(|(_, i, ..)| *i);
+        // What's nearest is kept, so what's missing lies beyond the far end.
+        if let Some(e) = near.iter_mut().find(|(_, _, e, _)| e.away < 0).filter(|_| cut[0]) {
+            e.2.more = true;
+        }
+        if let Some(e) = near.iter_mut().rev().find(|(_, _, e, _)| e.away > 0).filter(|_| cut[1]) {
+            e.2.more = true;
+        }
         // Their own allowance, so a long page never costs anything that's in view.
         let mut more = Found::default();
         near.into_iter().for_each(|(_, _, el, node)| more.add(el, node));
@@ -348,7 +472,15 @@ impl<N> Found<N> {
 
     /// Adds a control if it's worth showing to the model, and numbers it.
     pub fn add(&mut self, mut el: El, node: N) {
-        if self.full() || el.rect.w <= 3 || el.rect.h <= 3 {
+        if el.rect.w <= 3 || el.rect.h <= 3 {
+            return;
+        }
+        let cell = el.kind == "DataItem" && self.list.last().is_some_and(|(e, _)| beside(e, &el));
+        // The row that was begun is finished.
+        if self.full() && !(cell && self.cells < MAX_CELLS + 100) {
+            if let Some((e, _)) = self.list.last_mut() {
+                e.more = true;
+            }
             return;
         }
         if self.want.as_ref().is_some_and(|w| !w.fits(&el)) {
@@ -367,6 +499,13 @@ impl<N> Found<N> {
         }
         // A link and the text inside it are one target, not two.
         let (x, y) = el.rect.center();
+        // In a wide cell the link is only at one end, so that's where to click.
+        if el.kind == "Hyperlink" {
+            if let Some((cell, at)) = self.list.iter_mut().rev().take(6).find(|(e, _)| e.kind == "DataItem" && e.name == el.name && e.rect.contains(x, y)) {
+                (cell.rect, *at) = (el.rect, node);
+                return;
+            }
+        }
         if !typed && self.list.iter().rev().take(6).any(|(e, _)| e.name == el.name && e.rect.contains(x, y)) {
             return;
         }
@@ -375,6 +514,11 @@ impl<N> Found<N> {
         }
         el.id = self.list.len() as u32 + 1;
         self.texts += (el.kind == "Text") as usize;
+        if cell {
+            let begins = self.list.len() < 2 || !beside(&self.list[self.list.len() - 2].0, &self.list[self.list.len() - 1].0);
+            // The first one of a row was taken for a control until now. A heading may be text.
+            self.cells += 1 + (begins && self.list.last().is_some_and(|(e, _)| e.kind == "DataItem")) as usize;
+        }
         self.list.push((el, node));
     }
 }
@@ -407,6 +551,33 @@ mod tests {
     fn notices_letters_that_got_lost() {
         assert_eq!(says("lena.marsh@e.com", "lena.marsh@example.com"), Some(false));
         assert_eq!((says("+91 555-0177", "91 5550177"), says("", "x")), (Some(true), None));
+    }
+
+    #[test]
+    fn knows_what_went_into_which_cell() {
+        let want = cells_from("Z9", "Ana\t10\n\t=A1\nBen\t1/2");
+        let at = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(want, at(&[("Z9", "Ana"), ("AA9", "10"), ("AA10", "=A1"), ("Z11", "Ben"), ("AA11", "1/2")]));
+        let cell = |name: &str, value: &str| El { kind: "DataItem".into(), name: name.into(), value: value.into(), ..Default::default() };
+        let els = [cell("Z9", "Ana Torres"), cell("AA9", "10.0"), cell("AA10", "7"), cell("AA11", "01-Feb")];
+        assert_eq!(astray_cells(&want, &els), ["Z9 has \"Ana Torres\", not \"Ana\""]);
+        assert_eq!(astray_cells(&at(&[("Z9", "007"), ("AA9", "x")]), &[cell("Z9", "7"), cell("AA9", "")]), ["AA9 has \"\", not \"x\""]);
+    }
+
+    #[test]
+    fn quarters_are_not_a_spreadsheet() {
+        let row = |y: i32, names: &[&str]| names.iter().enumerate().map(|(x, n)| El { kind: "DataItem".into(), name: n.to_string(), rect: Rect { x: x as i32 * 90, y, w: 80, h: 30 }, ..Default::default() }).collect::<Vec<_>>();
+        assert!(sheet(&[row(0, &["Student", "Q1", "Q2", "Q3"]), row(40, &["Ana", "B", "D", "A"])].concat()).is_none());
+        assert!(sheet(&row(0, &["1", "A1", "B1", "C1"])).is_some());
+    }
+
+    #[test]
+    fn clicks_the_link_in_a_wide_cell() {
+        let mut f = Found::default();
+        let at = |kind: &str, w: i32| El { kind: kind.into(), name: "Printer".into(), rect: Rect { x: 0, y: 0, w, h: 30 }, ..Default::default() };
+        f.add(at("DataItem", 900), 1);
+        f.add(at("Hyperlink", 60), 2);
+        assert_eq!((f.list.len(), f.list[0].0.kind.as_str(), f.list[0].0.rect.w, f.list[0].1), (1, "DataItem", 60, 2));
     }
 
     #[test]
@@ -474,6 +645,32 @@ mod tests {
         assert!(!f.full());
         (0..300).for_each(|i| f.add(el(0, "Button", &format!("button {i}"), i * 10, 9), ()));
         assert_eq!((f.list.len(), f.texts, f.full()), (240, 100, true));
+    }
+
+    #[test]
+    fn keeps_every_row_of_a_table() {
+        let view = Rect { x: 0, y: 100, w: 800, h: 500 };
+        let mut f = Found::default();
+        let mut below = Vec::new();
+        for i in 0..40 {
+            let y = 110 + i * 40;
+            for (x, t) in [format!("Student {i}"), "B".into(), "D".into(), "B".into(), "A".into(), "C".into()].iter().enumerate() {
+                let e = El { rect: Rect { x: x as i32 * 90, y, w: 80, h: 30 }, ..el(0, if i == 0 { "Text" } else { "DataItem" }, t, 0, 9) };
+                if y < 600 { f.add(e, ()) } else { below.push((e, ())) }
+            }
+        }
+        f.add_away(below, view);
+        let els: Vec<El> = f.list.into_iter().map(|(e, _)| e).collect();
+        let rows = rows(&els);
+        assert_eq!((rows.len(), rows.iter().all(|r| r.len() == 6)), (40, true), "headings too");
+        assert!(rows[39][0].name == "Student 39" && !els.iter().any(|e| e.more));
+        // The tiles of a game keep a place each.
+        let tiles: Vec<El> = (0..4).map(|i| el(i, "Text", "2", i as i32 * 90, 80)).collect();
+        assert_eq!(super::rows(&tiles).len(), 4);
+        // Too long to have it all: whole rows, and it says that there's more.
+        let mut f = Found::default();
+        f.add_away((0..4000).map(|i| (El { rect: Rect { x: i % 4 * 90, y: 700 + i / 4 * 40, w: 80, h: 30 }, ..el(0, "DataItem", "some words", 0, 9) }, ())).collect(), view);
+        assert!(f.list.len() % 4 == 0 && f.list.len() > 400 && f.list.last().unwrap().0.more);
     }
 
     #[test]

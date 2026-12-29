@@ -104,6 +104,55 @@ function Provider({ p, snap, save, refresh }: { p: Preset; snap: Snapshot; save:
   );
 }
 
+/** Uses the plan the user already pays for. They agree to it in their own browser. */
+function Plan({ p, snap, save, refresh }: { p: Preset; snap: Snapshot; save: (c: Config) => Promise<void>; refresh: () => Promise<void> }) {
+  const { config } = snap;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const on = snap.connected[p.id];
+  const act = async (f: () => Promise<string>) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setNote({ ok: true, text: await f() });
+    } catch (e) {
+      setNote({ ok: false, text: String(e) });
+    }
+    await refresh();
+    setBusy(false);
+  };
+  const signIn = () => act(async () => {
+    const list = await api.signIn();
+    const model = list.find((m) => m === config.models[p.id]) ?? list[0];
+    if (!model) throw "You're signed in, but your plan has no models to use here.";
+    await save({ ...config, provider: p.id, models: { ...config.models, [p.id]: model } });
+    return `Connected. Using ${model}, on your ChatGPT plan.`;
+  });
+
+  return (
+    <div className={`provider ${open ? "open" : ""}`}>
+      <button className="row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="row-text"><span>{p.name}</span></span>
+        <span className={`tag ${on ? "ok" : ""}`}>{on ? "Connected" : "Sign in"}</span>
+        <Icon name="down" size={16} />
+      </button>
+      {open && (
+        <div className="provider-body">
+          <p className="note">{on ? `Signed in${snap.account && ` as ${snap.account}`}. What SkyShot does counts towards your plan's limits.` : "Use the ChatGPT plan you already have. No API key needed."}</p>
+          <div className="provider-actions">
+            {!on && <button type="button" className="btn primary" disabled={busy} onClick={signIn}>{busy ? "Waiting for your browser" : "Continue with ChatGPT"}</button>}
+            {!on && busy && <button type="button" className="btn quiet" onClick={() => api.signInCancel()}>Cancel</button>}
+            {on && <button type="button" className="btn" onClick={() => api.keyPage(p.id)}>Manage usage <Icon name="link" size={14} /></button>}
+            {on && <button type="button" className="btn quiet" disabled={busy} onClick={() => act(async () => { await api.disconnect(p.id); return "Signed out."; })}>Sign out</button>}
+          </div>
+          {note && <p className={note.ok ? "note" : "note bad"} role="status">{note.text}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Adds a key for speech only. The model that does the work stays as it is. */
 function VoiceKey({ options, refresh }: { options: Preset[]; refresh: () => Promise<void> }) {
   const [id, setId] = useState(options[0].id);
@@ -132,6 +181,42 @@ function VoiceKey({ options, refresh }: { options: Preset[]; refresh: () => Prom
       </div>
       {bad && <p className="note bad" role="alert">{bad}</p>}
     </form>
+  );
+}
+
+/** Speech worked out on this computer: a download, and then nothing that's said leaves it. */
+function SpeechHere({ snap, refresh }: { snap: Snapshot; refresh: () => Promise<void> }) {
+  const [percent, setPercent] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    const off = api.onSpeech(setPercent);
+    return () => { off.then((f) => f()); };
+  }, []);
+  const run = async (f: () => Promise<void>) => {
+    setNote("");
+    try {
+      await f();
+    } catch (e) {
+      setNote(String(e));
+    }
+    setPercent(null);
+    await refresh();
+  };
+  const busy = percent !== null;
+  return (
+    <div className="row">
+      <span className="row-text">
+        <span>Speech on this computer</span>
+        <small role="status">
+          {note || (busy ? (percent < 99 ? `Downloading, ${percent}%` : "Unpacking")
+            : snap.speech_here ? "Your voice stays here, and SkyShot starts while you're still talking"
+            : `Optional. Quick, free and private, but an online service gets names right more often. A ${snap.speech_size} MB download`)}
+        </small>
+      </span>
+      {busy ? <button className="btn" onClick={() => api.speechCancel()}>Stop</button>
+        : snap.speech_here ? <button className="btn quiet" onClick={() => run(api.speechRemove)}>Remove</button>
+        : <button className="btn" onClick={() => { setPercent(0); run(api.speechGet); }}>Download</button>}
+    </div>
   );
 }
 
@@ -168,6 +253,7 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
   const set = (patch: Partial<Config>) => save({ ...c, ...patch }).then(refresh);
   const [stt, setStt] = useState(c.stt_model);
   useEffect(() => setStt(c.stt_model), [c.stt_model]);
+  const here = snap.voice_by === "local";
   const speakers = snap.presets.filter((p) => p.stt || p.local);
   const name = (id: string) => snap.presets.find((p) => p.id === id)?.name ?? "";
   const picked = snap.presets.find((p) => p.id === c.stt_provider);
@@ -183,11 +269,12 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
       <section>
         <h2>Models</h2>
         <div className="card">
-          {snap.presets.map((p) => (
-            <Provider key={p.id} p={p} snap={snap} save={save} refresh={refresh} />
-          ))}
+          {snap.presets.map((p) => {
+            const Kind = p.sign_in ? Plan : Provider;
+            return <Kind key={p.id} p={p} snap={snap} save={save} refresh={refresh} />;
+          })}
         </div>
-        <p className="foot">Keys are kept in {snap.key_store} and sent only to the provider they belong to.</p>
+        <p className="foot">Keys and sign-ins are kept in {snap.key_store} and sent only to the provider they belong to.</p>
       </section>
 
       <section>
@@ -212,7 +299,8 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
             <span className="row-text">
               <span>{snap.voice_by ? "Voice is ready" : "Voice needs a speech key"}</span>
               <small>
-                {snap.voice_by && snap.voice_by === c.provider ? `${name(snap.voice_by)} hears you and does the work, with one key.`
+                {here ? "This computer understands you by itself. No speech key needed."
+                  : snap.voice_by && snap.voice_by === c.provider ? `${name(snap.voice_by)} hears you and does the work, with one key.`
                   : snap.voice_by ? `${name(snap.voice_by)} only turns your speech into text.${brain && ` ${brain} still does the work.`}`
                   : picked ? `Add your ${picked.name} ${picked.stt ? "key" : "address under Models"} to use it for voice.`
                   : brain ? `SkyShot can't use ${brain} to hear you. Add a key from one of these for speech only. ${brain} still does the work.`
@@ -220,20 +308,22 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
               </small>
             </span>
           </div>
+          <SpeechHere snap={snap} refresh={refresh} />
           {!snap.voice_by && needs.length > 0 && <VoiceKey key={c.stt_provider} options={needs} refresh={refresh} />}
           <div className="row">
             <span className="row-text">
               <span>Who listens</span>
-              <small>Automatic uses any key you've added that can</small>
+              <small>{snap.speech_here ? "Automatic uses this computer" : "Automatic uses any key you've added that can"}</small>
             </span>
             <select aria-label="Speech recognition provider" value={c.stt_provider} onChange={(e) => set({ stt_provider: e.target.value, stt_model: "" })}>
               <option value="">Automatic</option>
+              {(snap.speech_here || c.stt_provider === "local") && <option value="local">This computer</option>}
               {speakers.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
           </div>
-          {c.stt_provider && snap.voice_by && (
+          {c.stt_provider && c.stt_provider !== "local" && snap.voice_by && (
             <div className="row">
               <span className="row-text"><span>Speech model</span></span>
               <input aria-label="Speech model" value={stt} placeholder={snap.presets.find((p) => p.id === c.stt_provider)?.stt || "model name"} onChange={(e) => setStt(e.target.value)} onBlur={() => stt !== c.stt_model && set({ stt_model: stt.trim() })} spellCheck={false} />

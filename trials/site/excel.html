@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>exam.xlsx - Sheets</title><script src="common.js"></script>
+<style>table{border-collapse:collapse}td{border:1px solid #ccc;min-width:22px;height:20px;padding:0 5px;white-space:nowrap}td:focus{outline:2px solid #197}</style>
+<main><div role="grid" id="g"></div></main>
+<script>
+// Behaves like Excel: completes a word from the column above, Enter goes back to where the row
+// began, and select all takes everything there is.
+fetch("exam.html").then(r=>r.text()).then(page=>{
+  const key=page.match(/KEY="(\w+)"/)[1],all=[["Answer key",...key],...[...page.matchAll(/\["([^"]+)","([A-D]{10})"\]/g)].map(m=>[m[1],...m[2]])];
+  const data=[["Student","Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8","Q9","Q10","","Name","Grade"],...all];
+  const cells=[];let at=null,typing=null,hint="",home=0,whole=false;
+  const t=document.createElement("table");t.setAttribute("role","presentation");
+  for(let r=0;r<34;r++){const tr=t.insertRow();tr.setAttribute("role","row");cells.push([]);for(let c=0;c<15;c++){const d=tr.insertCell();d.setAttribute("role","gridcell");d.setAttribute("aria-label",String.fromCharCode(65+c)+(r+1));d.tabIndex=0;d.v=data[r]?.[c]??"";d.textContent=d.v;d.r=r;d.c=c;d.onmousedown=()=>{commit();home=c};d.onfocus=()=>{at=d};cells[r].push(d)}}
+  g.append(t);
+  const save=()=>report({grades:cells.slice(1,31+1).map(r=>[r[12].v,r[13].v]),kept:cells[1][0].v==="Answer key"});
+  function commit(){if(typing!==null&&at){at.v=typing+hint;at.textContent=at.v}typing=null;hint="";save()}
+  const go=(r,c)=>cells[Math.min(r,33)]?.[Math.min(c,14)]?.focus();
+  addEventListener("keydown",e=>{
+    if(!at)return;
+    if(e.ctrlKey){if(e.key==="a"&&typing===null)whole=true;e.preventDefault();return}
+    if(e.key==="Tab"){e.preventDefault();commit();go(at.r,at.c+1)}
+    else if(e.key==="Enter"){e.preventDefault();commit();go(at.r+1,home)}
+    else if(e.key==="Escape"){typing=null;hint="";at.textContent=at.v}
+    else if(e.key==="Delete"){if(typing!==null)hint="";else if(whole)cells.flat().forEach(d=>{d.v="";d.textContent=""});else{at.v="";at.textContent=""}save()}
+    else if(e.key==="Backspace"){if(hint)hint="";else typing=(typing??"").slice(0,-1)}
+    else if(e.key.startsWith("Arrow")){e.preventDefault();commit();const[y,x]={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key];home=Math.max(0,at.c+x);go(Math.max(0,at.r+y),home)}
+    else if(e.key.length===1){e.preventDefault();typing=(typing??"")+e.key;const up=[];for(let r=at.r-1;r>=0&&cells[r][at.c].v;r--)up.push(cells[r][at.c].v);const m=up.find(v=>v.length>typing.length&&v.toLowerCase().startsWith(typing.toLowerCase())&&isNaN(v));hint=m?m.slice(typing.length):""}
+    if(e.key!=="Control")whole=false;
+    if(typing!==null)at.textContent=typing+hint;
+  });
+  cells[0][0].focus();
+});
+</script>

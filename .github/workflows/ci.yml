@@ -52,6 +52,30 @@ jobs:
           r=0; target/release/examples/e2e || r=$?
           swift crates/engine/examples/target.swift & sleep 8; target/release/examples/bench; kill %1; exit $r
 
+      # Half a gigabyte, so only when a commit asks for it.
+      - name: Hear speech on the computer itself
+        if: contains(github.event.head_commit.message, '[speech]') && runner.os != 'Windows' && !cancelled()
+        timeout-minutes: 8
+        env:
+          SKYSHOT_CONFIG_DIR: /tmp/speech-test
+        run: |
+          target/release/examples/local get
+          d=/tmp/speech-test/speech
+          target/release/examples/local $(ls -d $d/*shared*) $(ls -d $d/*nemotron*) $(find $d -name de.wav) $(find $d -name fr.wav) | tee heard.txt
+          grep -qi "wurst hat zwei" heard.txt
+          grep -qi "votre pays peut faire pour vous" heard.txt
+
+      # Thirty rows, most of them further down the page: every one has to be read and counted.
+      - name: Read a long table on macOS
+        if: runner.os == 'macOS' && !cancelled()
+        timeout-minutes: 3
+        env:
+          COMPARE: Answer key
+        run: |
+          target/release/examples/see "Exam answers" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-first-run --user-data-dir=/tmp/chrome "file://$PWD/trials/site/exam.html" > table.txt
+          grep -E '^windows|^[0-9]+ controls|^Ok|^Err' table.txt; tail -60 table.txt | cut -c1-300
+          grep -q "30 in all: Ana Torres: 10;.*Jonas Weber: 5;.*Dana Popescu: 7" table.txt
+
       - run: npm ci && npm run build
         if: ${{ !cancelled() }}
         working-directory: apps/desktop

@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-29
+
+### Lists, tables and spreadsheets
+- It reads every row of a table, also the ones further down the page. Before, a long table could lose rows, and models made up what was missing.
+- When there is an answer key next to the answers, your computer counts the matches. Models miscount.
+- It fills a spreadsheet cell by cell and reads the cells back, so autocomplete can't turn "Ana" into "Ana Torres".
+- Fixed: clearing a cell could empty the whole sheet. Clearing now only happens in a box or a cell, never in a list or a folder.
+- It works things out itself instead of opening Notepad or a calculator the task has no use for.
+- On a Mac, tables are read row by row too, and web pages in Chrome are read as text sooner, so fewer steps need a picture.
+
+### Voice
+- It starts sooner after you stop talking.
+- "Open YouTube", a breath, then "search for…" is one request.
+- A request said without the name isn't lost any more when the model is slow to answer.
+- Optional: speech can be heard on your computer, with a 483 MB download. An online service still gets names right more often.
+
+### Models
+- Sign in with ChatGPT instead of pasting a key.
+- With Claude, the instructions are cached, so each step costs less.
+
 ## [3.0.0] - 2026-12-29
 
 This version is about everyday work: email, forms, lists and settings, done right and with fewer trips to the model.

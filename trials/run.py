@@ -60,6 +60,36 @@ def notes(s, out):
     return all(x in t for x in ["A-102", "A-103", "A-104", "A-107"]) and "1458" in t.replace(",", "") and not re.search("A-10[156]", t)
 
 
+def marks():
+    """The right grade for everyone, from the page itself."""
+    page = (HOME / "site/exam.html").read_text(encoding="utf8")
+    key = re.search(r'KEY="(\w+)"', page)[1]
+    return [[n, str(sum(a == b for a, b in zip(x, key)))] for n, x in re.findall(r'\["([^"]+)","([A-D]{10})"\]', page)]
+
+
+def graded(rows):
+    """Everyone once, in order, with the right grade and nothing else."""
+    want = marks()
+    out = sum(a == b for a, b in zip(rows, want))
+    print(f"   {out} of {len(want)} right, {len(rows)} written", flush=True)
+    return rows == want
+
+
+def grades(s, out):
+    p = Path("/tmp/home/grades.txt")
+    lines = [l for l in (p.read_text() if p.exists() else "").splitlines() if l.strip()]
+    return graded([list(m.groups()) if (m := re.fullmatch(r"\W*(?:\d+[.)] *)?([A-Z][a-z]+ [A-Z][a-z]+)\W+(\d+)(?: ?/ ?10)?\W*", l)) else [l, ""] for l in lines])
+
+
+def sheet(s, out):
+    return graded([[n, re.sub(r" ?/ ?10$", "", g)] for n, g in s.get("grades", []) if n or g])
+
+
+def excel(s, out):
+    """The same in a sheet that acts like Excel, with nothing else in it lost."""
+    return s.get("kept") is True and sheet(s, out)
+
+
 def export(s, out):
     return s.get("ref", "").strip() == s.get("code") and s.get("early") is False
 
@@ -79,6 +109,10 @@ TASKS = {
     "mail": ("mail.html", 240, "Archive every newsletter. Then reply to Dana with a time for lunch on Thursday that fits my schedule and when lunch is served, and send it.", mail),
     "shop": ("shop.html", 200, "Order the best rated dimmable lamp under 40 euros that arrives within 3 days and isn't red. Tell the courier to leave it at the blue door. Place the order.", lamp),
     "notes": ("invoices.html", 240, "Add up the unpaid invoices. Then open Mousepad, write each unpaid invoice number with its amount and the total on the last line, and save it as /tmp/home/unpaid.txt", notes),
+    # What a user asked for: thirty people, each with something to work out.
+    "grades": ("exam.html", 300, "Work out each student's grade by comparing their answers with the answer key. Then open Mousepad, list all 30 students with their grades one by one, and save it as /tmp/home/grades.txt", grades),
+    "sheet": ("exam.html?sheet", 300, "Compare each student's answers with the answer key and list the 30 students' names and grades one by one in the Grades table.", sheet),
+    "excel": ("excel.html", 300, "Compare each student's answers with the answer key and list the 30 students' names and grades one by one under Name and Grade in this sheet.", excel),
     "export": ("export.html", 200, "Start the yearly export. When it's ready, put the reference code it shows into the Reference box and save it.", export),
     "tickets": ("tickets.html", 300, "Mark every ticket as solved whose latest message says the problem is over. Leave the others alone.", tickets),
     "sound": ("settings.html", 150, "Set the brightness to 37, the volume to 15 and the warmth to 4200, then save.", sound),
@@ -103,7 +137,7 @@ def call(path, data=None):
 def one(model, name, out, turn):
     page, limit, ask, judge = TASKS[name]
     call("/reset", b"{}")
-    subprocess.run("rm -rf /tmp/home/unpaid.txt /tmp/profile", shell=True, check=True)
+    subprocess.run("rm -rf /tmp/home/unpaid.txt /tmp/home/grades.txt /tmp/profile", shell=True, check=True)
     web = subprocess.Popen(["chromium", "--no-sandbox", "--test-type", "--user-data-dir=/tmp/profile", "--no-first-run", "--disable-gpu", "--force-renderer-accessibility", "--start-maximized", f"{SITE}/{page}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(6)
     log = out / f"{turn:02}-{name}.log"

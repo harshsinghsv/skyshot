@@ -15,7 +15,7 @@ menu.items[1].submenu!.addItem(withTitle: "Select All", action: #selector(NSText
 app.mainMenu = menu
 
 let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 620, height: 380), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    contentRect: NSRect(x: 0, y: 0, width: 620, height: 520), styleMask: [.titled, .closable], backing: .buffered, defer: false)
 window.title = "SkyShot Test Target"
 let view = window.contentView!
 
@@ -68,6 +68,28 @@ save.action = #selector(Presser.saved(_:))
 let more = NSButton(title: "More", target: presser, action: #selector(Presser.more(_:)))
 more.frame = NSRect(x: 440, y: 100, width: 120, height: 32)
 view.addSubview(more)
+
+// A table, to see that its rows are read whole.
+class Marks: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let rows = [["Ana Torres", "B", "10"], ["Ben Okoro", "B", "9"], ["Dana Popescu", "D", "7"]]
+    func numberOfRows(in t: NSTableView) -> Int { rows.count }
+    func tableView(_ t: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
+        NSTextField(labelWithString: rows[row][Int(c!.identifier.rawValue)!])
+    }
+}
+let marks = Marks()
+let table = NSTableView()
+for (i, title) in ["Student", "Answer", "Grade"].enumerated() {
+    let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("\(i)"))
+    c.title = title
+    c.width = 150
+    table.addTableColumn(c)
+}
+table.dataSource = marks
+table.delegate = marks
+let scroll = NSScrollView(frame: NSRect(x: 20, y: 360, width: 540, height: 140))
+scroll.documentView = table
+view.addSubview(scroll)
 
 window.center()
 window.makeKeyAndOrderFront(nil)

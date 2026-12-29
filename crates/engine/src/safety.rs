@@ -61,7 +61,7 @@ const TERMINALS: &[&str] = &[
 
 const FILE_MANAGERS: &[&str] = &["explorer", "finder", "nautilus", "org.gnome.nautilus", "dolphin", "thunar", "nemo", "caja", "pcmanfm", "pcmanfm-qt"];
 
-fn is_file_manager(w: &Win) -> bool {
+pub fn is_file_manager(w: &Win) -> bool {
     FILE_MANAGERS.contains(&w.process.as_str()) || FILE_MANAGERS.contains(&w.class.to_lowercase().as_str())
 }
 

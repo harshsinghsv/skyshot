@@ -44,6 +44,11 @@ pub fn ready() -> Result<(), String> {
     Ok(())
 }
 
+/// For big files that can be fetched again.
+pub fn data_dir() -> std::path::PathBuf {
+    settings_dir()
+}
+
 pub fn settings_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/SkyShot")
 }
