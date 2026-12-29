@@ -20,10 +20,13 @@ fn main() {
     println!("windows: {:?}", win::list().iter().map(|w| (&w.title, &w.process, w.rect)).collect::<Vec<_>>());
     if let Some(w) = w {
         std::thread::sleep(Duration::from_secs(4));
-        for _ in 0..2 {
+        let first = Instant::now();
+        for wait in [0, 300, 500, 700, 1500, 3000] {
+            // A browser on a Mac starts describing its page only once someone looks.
+            std::thread::sleep(Duration::from_millis(wait));
             let t = Instant::now();
             let els = eyes.snap(vec![w.hwnd], w.rect, true);
-            println!("{} controls in {} ms", els.as_ref().map_or(0, Vec::len), t.elapsed().as_millis());
+            println!("{} controls in {} ms, {} ms after the first look", els.as_ref().map_or(0, Vec::len), t.elapsed().as_millis(), first.elapsed().as_millis());
             let els = els.unwrap_or_default();
             reading(Some(&w), &els).iter().for_each(|l| println!("> {l}"));
             if let Ok(with) = std::env::var("COMPARE") {
