@@ -23,9 +23,15 @@ fn main() {
     for f in &a[2..] {
         let w = std::fs::read(f).unwrap();
         let rate = u32::from_le_bytes(w[24..28].try_into().unwrap());
-        assert_eq!(rate, 16000, "{f}");
         let data = w.windows(4).position(|x| x == b"data").unwrap() + 8;
-        let mut s: Vec<f32> = w[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let heard: Vec<f32> = w[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let at = |i: usize| {
+            let x = i as f64 * rate as f64 / 16000.0;
+            let (a, b) = (heard[x as usize], *heard.get(x as usize + 1).unwrap_or(&0.0));
+            a + (b - a) * x.fract() as f32
+        };
+        // The app gives it a moment of silence first too, or the first word is lost.
+        let mut s: Vec<f32> = std::iter::repeat_n(0.0, 4800).chain((0..heard.len() * 16000 / rate as usize).map(at)).collect();
         let spoken = s.len();
         s.extend(std::iter::repeat_n(0.0, 9600));
         let (mut ear, mut last, mut slowest, mut log) = (m.ear(), String::new(), 0.0f64, String::new());
