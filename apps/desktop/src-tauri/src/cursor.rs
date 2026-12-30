@@ -126,7 +126,8 @@ impl Cursor {
         // stays up once it has been shown, and only what's in it goes.
         #[cfg(target_os = "linux")]
         {
-            let _ = w.eval(format!("document.body.classList.toggle('gone', {})", !on));
+            // It starts out at its full size. Growing while it leaves the logo can get stuck here.
+            let _ = w.eval(format!("document.body.className = 'still{}'", if on { "" } else { " gone" }));
             if on && !w.is_visible().unwrap_or(false) {
                 let _ = w.show();
                 // GTK has nothing to set this on until the window is up, and asking sooner ends the app.
@@ -246,7 +247,7 @@ impl Pointer for Cursor {
             Rect { x: (x - left * s) as i32, y: (y - left * s) as i32, w: (size * s) as i32, h: (size * s) as i32 }
         };
         // With its shadow.
-        let mut all = vec![rect(6.0, 40.0)];
+        let mut all = vec![rect(6.0, 44.0)];
         if now.tapped.is_some_and(|t| t.elapsed() < SPARKS) {
             all.push(rect(20.0, 38.0));
         }
