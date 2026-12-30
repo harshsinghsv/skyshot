@@ -104,7 +104,8 @@ fn alone(app: &AppHandle, c: &Cursor, target: isize) -> u32 {
     }
     rest(400);
     let after = capture::thumb(around);
-    check("isn't taken for a change on screen", before.is_some() && before == after, String::new());
+    let differs = before.zip(after).map(|(b, a)| a.cells(&b));
+    check("isn't taken for a change on screen", differs.as_ref().is_some_and(|c| c.is_empty()), format!("({differs:?})"));
     check("isn't one of SkyShot's windows in the way", win::own_rects().len() == own.len(), format!("({:?})", win::own_rects()));
     check("leaves the keyboard where it was", win::foreground_hwnd() == front, format!("({})", win::foreground_hwnd()));
     picture("2-out");

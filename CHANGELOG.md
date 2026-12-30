@@ -5,6 +5,7 @@
 - You can see it work: SkyShot's cursor flies out of the logo to each thing it clicks, and goes back when it's done or when you take the mouse.
 - The bar has more room, and its label stays visible while there is a message.
 - A new version gets its own line, so it no longer pushes the microphone down. The download shows how far it is.
+- SkyShot no longer takes its own bar getting smaller for a sign that something happened.
 
 ## [3.2.0] - 2026-12-30
 

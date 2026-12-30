@@ -56,19 +56,19 @@ pub fn shot(area: Rect, max_w: i32) -> Result<Shot> {
 }
 
 /// A tiny fingerprint of the screen, for noticing when it changes and when it settles.
-/// What SkyShot's cursor covers isn't known, and so never counts as a difference.
+/// What SkyShot's own windows and cursor cover isn't known, and so never counts as a difference.
+/// Neither does what comes to light when the bar gets smaller.
 #[derive(Clone)]
 pub struct Thumb(Vec<i16>);
 
 const HIDDEN: i16 = -1;
 
 pub fn thumb(area: Rect) -> Option<Thumb> {
-    // It can be moving, so what it covers is asked before and after.
-    let covers = || pointer().map(|p| p.covers()).unwrap_or_default();
-    let mut under = covers();
-    let mut px = blit(area, TW, TH, false).ok()?;
+    // They can be moving, so what they cover is asked before and after.
+    let covers = || own_rects().into_iter().chain(pointer().map(|p| p.covers()).unwrap_or_default());
+    let mut under: Vec<Rect> = covers().collect();
+    let px = blit(area, TW, TH, false).ok()?;
     under.extend(covers());
-    mask(&mut px, TW, TH, area, 4);
     let mut t = Thumb(px.chunks_exact(4).map(|p| (p[0] as i16 + p[1] as i16 * 2 + p[2] as i16) / 4).collect());
     under.iter().for_each(|r| t.hide(*r, area));
     Some(t)

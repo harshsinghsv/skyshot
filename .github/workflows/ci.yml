@@ -110,6 +110,8 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      SKYSHOT_DEBUG: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

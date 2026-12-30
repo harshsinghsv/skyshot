@@ -68,6 +68,7 @@ impl Cursor {
                 .build();
             match made {
                 Ok(w) => {
+                    #[cfg(not(target_os = "linux"))]
                     let _ = w.set_ignore_cursor_events(true);
                     #[cfg(windows)]
                     if let Ok(h) = w.hwnd().map(|h| h.0 as isize) {
@@ -121,6 +122,11 @@ impl Cursor {
         }
         #[cfg(not(windows))]
         let _ = if on { w.show() } else { w.hide() };
+        // GTK has nothing to set this on until the window is up, and asking sooner ends the app.
+        #[cfg(target_os = "linux")]
+        if on {
+            let _ = w.set_ignore_cursor_events(true);
+        }
     }
 
     /// Flies there. True when it arrived.
