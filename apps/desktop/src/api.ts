@@ -106,5 +106,7 @@ export const api = {
   updateInstall: () => invoke<void>("update_install"),
   onUpdate: (f: (percent: number) => void) => listen<number>("update", (e) => f(e.payload)),
   onEngine: (f: (e: EngineEvent) => void) => listen<EngineEvent>("engine", (e) => f(e.payload)),
+  /** Whether the cursor has left the logo. */
+  onCursor: (f: (out: boolean) => void) => listen<boolean>("cursor", (e) => f(e.payload)),
   onView: (f: (v: string) => void) => listen<string>("view", (e) => f(e.payload)),
 };

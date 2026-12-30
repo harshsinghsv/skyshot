@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::ffi::*;
-use crate::win::{hop, Rect, Win};
+use crate::win::{hop, Rect, Win, POINTER_TITLE};
 
 pub(super) fn rect(r: CGRect) -> Rect {
     Rect { x: r.origin.x.round() as i32, y: r.origin.y.round() as i32, w: r.size.w.round() as i32, h: r.size.h.round() as i32 }
@@ -120,7 +120,12 @@ pub fn popups_of(_win: &Win) -> Vec<isize> {
 }
 
 pub fn own_rects() -> Vec<Rect> {
-    all().into_iter().filter(|w| w.pid == me()).map(|w| w.rect).collect()
+    all().into_iter().filter(|w| w.pid == me() && w.title != POINTER_TITLE).map(|w| w.rect).collect()
+}
+
+/// Whether windows can be see-through.
+pub fn composited() -> bool {
+    true
 }
 
 pub fn is_own_at(x: i32, y: i32) -> bool {

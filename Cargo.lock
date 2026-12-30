@@ -3940,8 +3940,9 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skyshot"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
+ "parking_lot",
  "serde",
  "serde_json",
  "skyshot-engine",
@@ -3952,11 +3953,12 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "x11rb",
 ]
 
 [[package]]
 name = "skyshot-engine"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3983,7 +3985,7 @@ dependencies = [
 
 [[package]]
 name = "skyshot-installer"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "fontdue",
  "tiny-skia",

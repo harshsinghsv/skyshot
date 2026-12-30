@@ -9,7 +9,7 @@ use crate::win::Rect;
 
 type Grab = unsafe extern "C" fn(CGRect, Ref, u32) -> Ref;
 
-/// Everything on screen but the mouse pointer. macOS hides the pointer when a key is pressed,
+/// Everything on screen but the mouse pointer and our own cursor. macOS hides the pointer when a key is pressed,
 /// which would look as if the key had done something.
 fn windows() -> Option<Cf> {
     let list = Cf(unsafe { CGWindowListCopyWindowInfo(1, 0) }).some()?;
@@ -17,6 +17,7 @@ fn windows() -> Option<Cf> {
         .list()
         .iter()
         .filter(|w| w.get("kCGWindowLayer").number().unwrap_or(0.0) < POINTER_LAYER)
+        .filter(|w| w.get("kCGWindowName").text().as_deref() != Some(crate::win::POINTER_TITLE))
         .filter_map(|w| Some(w.get("kCGWindowNumber").number()? as usize as Ref))
         .collect();
     // The array holds bare numbers, so nothing is to be retained or released.

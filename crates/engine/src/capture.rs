@@ -7,7 +7,7 @@ use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 use crate::sys::capture::blit;
-use crate::win::{own_rects, Rect};
+use crate::win::{own_rects, pointer, Rect};
 
 pub struct Shot {
     pub jpeg_b64: String,
@@ -32,7 +32,14 @@ fn mask(px: &mut [u8], w: i32, h: i32, area: Rect, bpp: usize) {
 pub fn shot(area: Rect, max_w: i32) -> Result<Shot> {
     let w = area.w.min(max_w).max(1);
     let h = (area.h * w / area.w.max(1)).max(1);
-    let mut px = blit(area, w, h, true)?;
+    if let Some(p) = pointer() {
+        p.unseen(true);
+    }
+    let px = blit(area, w, h, true);
+    if let Some(p) = pointer() {
+        p.unseen(false);
+    }
+    let mut px = px?;
     mask(&mut px, w, h, area, 4);
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
     for p in px.chunks_exact(4) {
@@ -49,26 +56,55 @@ pub fn shot(area: Rect, max_w: i32) -> Result<Shot> {
 }
 
 /// A tiny fingerprint of the screen, for noticing when it changes and when it settles.
-#[derive(Clone, PartialEq)]
-pub struct Thumb(Vec<u8>);
+/// What SkyShot's own windows and cursor cover isn't known, and so never counts as a difference.
+/// Neither does what comes to light when the bar gets smaller.
+#[derive(Clone)]
+pub struct Thumb(Vec<i16>);
+
+const HIDDEN: i16 = -1;
 
 pub fn thumb(area: Rect) -> Option<Thumb> {
-    let mut px = blit(area, TW, TH, false).ok()?;
-    mask(&mut px, TW, TH, area, 4);
-    Some(Thumb(px.chunks_exact(4).map(|p| ((p[0] as u16 + p[1] as u16 * 2 + p[2] as u16) / 4) as u8).collect()))
+    // They can be moving, so what they cover is asked before and after.
+    let covers = || own_rects().into_iter().chain(pointer().map(|p| p.covers()).unwrap_or_default());
+    let mut under: Vec<Rect> = covers().collect();
+    let px = blit(area, TW, TH, false).ok()?;
+    under.extend(covers());
+    let mut t = Thumb(px.chunks_exact(4).map(|p| (p[0] as i16 + p[1] as i16 * 2 + p[2] as i16) / 4).collect());
+    under.iter().for_each(|r| t.hide(*r, area));
+    Some(t)
+}
+
+fn differ(a: i16, b: i16) -> bool {
+    a != HIDDEN && b != HIDDEN && a.abs_diff(b) > 10
+}
+
+impl PartialEq for Thumb {
+    fn eq(&self, o: &Thumb) -> bool {
+        self.0.iter().zip(&o.0).all(|(a, b)| a == b || *a == HIDDEN || *b == HIDDEN)
+    }
 }
 
 const TW: i32 = 160;
 const TH: i32 = 100;
 
 impl Thumb {
+    fn hide(&mut self, r: Rect, area: Rect) {
+        let Some(r) = r.intersect(&area) else { return };
+        let cells = |from: i32, len: i32, n: i32, of: i32| from * n / of..((from + len) * n + of - 1) / of;
+        for y in cells(r.y - area.y, r.h, TH, area.h) {
+            for x in cells(r.x - area.x, r.w, TW, area.w) {
+                self.0[(y * TW + x) as usize] = HIDDEN;
+            }
+        }
+    }
+
     /// Whether something happened since `before`. Any change inside `focus`, the window being
     /// worked on, counts. Elsewhere it has to be the size of a menu or a window: a clock
     /// ticking or a spinner in the background is not a result.
     pub fn moved_on(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
         let (mut inside, mut outside) = (0, 0);
         for (i, (a, b)) in self.0.iter().zip(&before.0).enumerate() {
-            if a.abs_diff(*b) > 10 {
+            if differ(*a, *b) {
                 let (x, y) = Self::at(i, area);
                 if focus.is_none_or(|f| f.contains(x, y)) { inside += 1 } else { outside += 1 }
             }
@@ -80,22 +116,22 @@ impl Thumb {
     pub fn moved_beyond(&self, before: &Thumb, area: Rect, window: Option<Rect>, field: Rect) -> bool {
         self.0.iter().zip(&before.0).enumerate().any(|(i, (a, b))| {
             let (x, y) = Self::at(i, area);
-            a.abs_diff(*b) > 10 && !field.contains(x, y) && window.is_none_or(|w| w.contains(x, y))
+            differ(*a, *b) && !field.contains(x, y) && window.is_none_or(|w| w.contains(x, y))
         })
     }
 
     /// Whether what's around a place on screen is mostly something else by now.
     pub fn changed_at(&self, before: &Thumb, area: Rect, x: i32, y: i32) -> bool {
         let (cx, cy) = ((x - area.x) * TW / area.w.max(1), (y - area.y) * TH / area.h.max(1));
-        let (mut n, mut differ) = (0, 0);
+        let (mut n, mut other) = (0, 0);
         for (px, py) in (cy - 1..=cy + 1).flat_map(|py| (cx - 2..=cx + 2).map(move |px| (px, py))) {
             if (0..TW).contains(&px) && (0..TH).contains(&py) {
                 let i = (py * TW + px) as usize;
-                n += 1;
-                differ += (self.0[i].abs_diff(before.0[i]) > 10) as i32;
+                n += (self.0[i] != HIDDEN && before.0[i] != HIDDEN) as i32;
+                other += differ(self.0[i], before.0[i]) as i32;
             }
         }
-        differ * 2 > n
+        other * 2 > n
     }
 
     /// Where a cell is on screen.
@@ -105,14 +141,14 @@ impl Thumb {
     }
 
     /// Which cells differ, for finding out why something counted as a change.
-    pub fn cells(&self, o: &Thumb) -> Vec<(i32, i32, u8, u8)> {
-        let differ = self.0.iter().zip(&o.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10);
-        differ.map(|(i, (a, b))| (i as i32 % TW, i as i32 / TW, *b, *a)).take(40).collect()
+    pub fn cells(&self, o: &Thumb) -> Vec<(i32, i32, i16, i16)> {
+        let cells = self.0.iter().zip(&o.0).enumerate().filter(|(_, (a, b))| differ(**a, **b));
+        cells.map(|(i, (a, b))| (i as i32 % TW, i as i32 / TW, *b, *a)).take(40).collect()
     }
 
     /// Whether the only difference is as small and thin as a text cursor.
     pub fn just_a_caret(&self, before: &Thumb, area: Rect, focus: Option<Rect>) -> bool {
-        let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 10).map(|(i, _)| i);
+        let cells = self.0.iter().zip(&before.0).enumerate().filter(|(_, (a, b))| differ(**a, **b)).map(|(i, _)| i);
         let (mut n, mut left, mut right, mut top, mut bottom) = (0, TW, 0, TH, 0);
         for i in cells {
             let (at, x, y) = (Self::at(i, area), i as i32 % TW, i as i32 / TW);
@@ -125,7 +161,7 @@ impl Thumb {
 
     /// Share of cells that differ, 0.0 to 1.0.
     pub fn diff(&self, o: &Thumb) -> f32 {
-        let n = self.0.iter().zip(&o.0).filter(|(a, b)| a.abs_diff(**b) > 10).count();
+        let n = self.0.iter().zip(&o.0).filter(|(a, b)| differ(**a, **b)).count();
         n as f32 / self.0.len().max(1) as f32
     }
 }
@@ -147,6 +183,28 @@ mod tests {
         let mut dot = blank.clone();
         dot.0[(50 * TW + 70) as usize] = 200;
         assert!(!dot.changed_at(&blank, area, 705, 505));
+    }
+
+    #[test]
+    fn its_own_cursor_is_never_a_change() {
+        let area = Rect { x: 0, y: 0, w: 1600, h: 1000 };
+        let blank = Thumb(vec![0; (TW * TH) as usize]);
+        let mut with = blank.clone();
+        (50..53).for_each(|y| (70..73).for_each(|x| with.0[(y * TW + x) as usize] = 200));
+        assert!(with != blank && with.moved_on(&blank, area, None));
+        with.hide(Rect { x: 700, y: 500, w: 30, h: 30 }, area);
+        assert!(with == blank && !with.moved_on(&blank, area, None) && !with.changed_at(&blank, area, 700, 500));
+        // What happens around it still counts, and it may hang over the edge.
+        with.0[(49 * TW + 70) as usize] = 200;
+        assert!(with.moved_on(&blank, area, None));
+        with.hide(Rect { x: 1590, y: 990, w: 40, h: 40 }, area);
+        with.hide(Rect { x: -20, y: -20, w: 30, h: 30 }, area);
+        with.hide(Rect { x: 1700, y: 0, w: 9, h: 9 }, area);
+        assert_eq!(with.0.iter().filter(|c| **c == HIDDEN).count(), 11);
+        // Up to the last row, also where there are more cells than pixels.
+        let mut close = blank.clone();
+        close.hide(Rect { x: 0, y: 44, w: 140, h: 44 }, Rect { x: 0, y: 0, w: 140, h: 85 });
+        assert!(close.0[((TH - 1) * TW) as usize..].iter().all(|c| *c == HIDDEN));
     }
 
     #[test]

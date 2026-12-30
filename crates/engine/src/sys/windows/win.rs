@@ -2,7 +2,7 @@
 
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     CreateRectRgn, GetMonitorInfoW, GetWindowRgnBox, MonitorFromWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
@@ -230,9 +230,57 @@ fn seen_of(hwnd: HWND) -> Rect {
     if cut { Rect { x: r.x + c.left, y: r.y + c.top, w: c.right - c.left, h: c.bottom - c.top } } else { r }
 }
 
-pub fn own_rects() -> Vec<Rect> {
+/// Our windows on screen, without the cursor, which is the only one that lets clicks through.
+fn ours() -> impl Iterator<Item = HWND> {
     let me = std::process::id();
-    enumerate().into_iter().filter(|&w| pid_of(w) == me && shown(w)).map(seen_of).filter(|r| r.w > 1 && r.h > 1).collect()
+    enumerate().into_iter().filter(move |&w| pid_of(w) == me && shown(w) && unsafe { GetWindowLongW(w, GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT.0 == 0)
+}
+
+/// Puts the cursor's window there, above everything else, without taking the keyboard.
+pub fn put(hwnd: isize, x: i32, y: i32) {
+    unsafe {
+        let _ = SetWindowPos(h(hwnd), Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
+/// Makes a hidden window nothing but what it shows: no frame, no place in the taskbar or
+/// Alt+Tab, and every click goes through it. Call it on the window's own thread.
+pub fn ghost(hwnd: isize) {
+    let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    unsafe {
+        SetWindowLongW(h(hwnd), GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN).0 as i32);
+        SetWindowLongW(h(hwnd), GWL_EXSTYLE, ex.0 as i32);
+        let _ = SetWindowPos(h(hwnd), None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    bare(hwnd);
+}
+
+/// Shows or hides a window of ours without ever giving it the keyboard.
+pub fn appear(hwnd: isize, on: bool) {
+    unsafe {
+        let _ = ShowWindowAsync(h(hwnd), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
+}
+
+/// Leaves a window of ours out of pictures of the screen. On the screen itself nothing changes.
+pub fn unseen(hwnd: isize, on: bool) {
+    unsafe {
+        let _ = SetWindowDisplayAffinity(h(hwnd), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        if on {
+            // It counts from the next time the desktop is drawn.
+            let _ = DwmFlush();
+            let _ = DwmFlush();
+        }
+    }
+}
+
+/// Whether windows can be see-through.
+pub fn composited() -> bool {
+    true
+}
+
+pub fn own_rects() -> Vec<Rect> {
+    ours().map(seen_of).filter(|r| r.w > 1 && r.h > 1).collect()
 }
 
 pub fn is_own_at(x: i32, y: i32) -> bool {
@@ -245,9 +293,8 @@ pub fn is_own(hwnd: isize) -> bool {
 
 /// If our own HUD covers a click target, hop it to the other end of the screen.
 pub fn dodge(x: i32, y: i32) -> bool {
-    let me = std::process::id();
     let mut moved = false;
-    for w in enumerate().into_iter().filter(|&w| pid_of(w) == me && shown(w)) {
+    for w in ours() {
         let r = rect_of(w);
         if !seen_of(w).contains(x, y) {
             continue;
