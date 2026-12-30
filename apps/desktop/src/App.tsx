@@ -44,6 +44,7 @@ export default function App() {
   // What is being said, as it comes in.
   const [words, setWords] = useState("");
   const [toVoice, setToVoice] = useState(false);
+  const [away, setAway] = useState(false);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const mark = useRef<HTMLDivElement>(null);
   const speak = useRef(false);
@@ -142,6 +143,7 @@ export default function App() {
             break;
         }
       }),
+      api.onCursor(setAway),
       api.onView((v) => {
         if (v === "steer") type();
         else {
@@ -250,6 +252,7 @@ export default function App() {
     api.submit(text);
   };
   const connected = snap.connected[snap.config.provider];
+  const updating = fresh.percent !== null;
   const micOn = voice !== "off";
   const talk = () => {
     // Without a speech service, a click on the microphone leads to where one is added.
@@ -269,6 +272,7 @@ export default function App() {
   else if (voice === "transcribing") label = "Got it";
   else if (running) label = STATE[state];
   else if (ended) label = OUTCOME[task.status as Outcome];
+  else if (updating) label = `Updating ${fresh.percent}%`;
   else if (voice === "listening") label = "Listening";
   else if (voice === "waiting") label = "Say “SkyShot”";
   else if (!connected) label = "Connect";
@@ -325,20 +329,22 @@ export default function App() {
           {connected ? <ModelPicker snap={snap} save={save} open={picker} setOpen={setPicker} onPicked={() => prompt.current?.focus()} />
             : <button type="button" className="chip" onClick={() => show("settings")}>Connect a model</button>}
           <span className="gap" data-tauri-drag-region />
-          {fresh.version && !running && (
-            <button type="button" className="chip fresh" title={fresh.error || `SkyShot ${fresh.version} is out. It installs and opens by itself`} disabled={fresh.percent !== null} onClick={fresh.install}>
-              {fresh.percent !== null ? `Updating ${fresh.percent}%` : fresh.error ? "Try again" : "Update"}
-            </button>
-          )}
           <button type="button" className="icon" title="Session and settings" onClick={() => show(connected ? "session" : "settings")}><Icon name="gear" /></button>
           {mic()}
           <button className="icon solid" title="Send" type="submit" disabled={!draft.trim()}><Icon name="send" /></button>
         </div>
+        {fresh.version && !running && !picker && (
+          <div className="news" role="status">
+            <p className={fresh.error && !updating ? "bad" : ""}>{updating ? `Getting SkyShot ${fresh.version}` : fresh.error || `SkyShot ${fresh.version} is ready`}</p>
+            {updating ? <time>{fresh.percent}%</time> : <button type="button" className="btn" onClick={fresh.install}>{fresh.error ? "Try again" : "Update"}</button>}
+            {updating && <i style={{ scale: `${fresh.percent! / 100} 1` }} />}
+          </div>
+        )}
       </form>
     );
   } else {
     content = (
-      <div className={reply ? "talk" : ""} data-tauri-drag-region>
+      <div className={reply ? "talk" : "bar"} data-tauri-drag-region>
       <div className="pill-in" title={detail} data-tauri-drag-region>
         <div className="swap" data-tauri-drag-region>
           <strong role="status">{label}</strong>
@@ -367,7 +373,7 @@ export default function App() {
   return (
     <main className={low ? "low" : ""}>
       <div className={`shell ${mode}`} style={size}>
-        <Logo ref={mark} mood={mood} beat={running ? task.steps.length : 0} />
+        <Logo ref={mark} mood={mood} beat={running ? task.steps.length : 0} away={away} />
         <div className="face" key={mode} ref={face}>{content}</div>
       </div>
     </main>

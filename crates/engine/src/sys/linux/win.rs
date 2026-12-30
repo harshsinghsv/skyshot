@@ -7,7 +7,7 @@ use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask};
 
 use super::x::x;
-use crate::win::{hop, Rect, Win};
+use crate::win::{hop, Rect, Win, POINTER_TITLE};
 
 pub fn dpi_aware() {}
 
@@ -93,7 +93,18 @@ pub fn popups_of(_win: &Win) -> Vec<isize> {
 
 pub fn own_rects() -> Vec<Rect> {
     let me = std::process::id();
-    managed().into_iter().filter(|&w| pid_of(w) == me && !minimized(w as isize)).filter_map(rect_of).collect()
+    let Some(x) = x() else { return Vec::new() };
+    managed().into_iter().filter(|&w| pid_of(w) == me && !minimized(w as isize) && text(w, x.atoms._NET_WM_NAME) != POINTER_TITLE).filter_map(rect_of).collect()
+}
+
+/// Whether windows can be see-through, which takes a compositor.
+pub fn composited() -> bool {
+    let owner = || {
+        let x = x()?;
+        let name = x.c.intern_atom(true, b"_NET_WM_CM_S0").ok()?.reply().ok()?.atom;
+        Some(x.c.get_selection_owner(name).ok()?.reply().ok()?.owner)
+    };
+    owner().is_some_and(|w| w != 0)
 }
 
 pub fn is_own_at(px: i32, py: i32) -> bool {

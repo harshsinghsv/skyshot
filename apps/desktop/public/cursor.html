@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>SkyShot cursor</title>
+    <style>
+      html, body { margin: 0; background: transparent; overflow: hidden; }
+      /* The tip is at 22, 20. Must match TIP in cursor.rs. */
+      svg { position: absolute; left: 9.4px; top: 10.4px; width: 43.5px; height: 42px; overflow: visible; filter: drop-shadow(0 1px 2px #0007); transform-origin: 12.6px 9.6px; transition: transform .22s; }
+      /* The size it has in the logo. */
+      .small svg { transform: scale(.67); }
+      .arrow { transform-origin: 8.5px 6.5px; }
+      .sparks { opacity: 0; transform-origin: 9px 8px; stroke: #fff; stroke-width: 1.2; paint-order: stroke; }
+      .tap .arrow { animation: press .2s ease-out; }
+      .tap .sparks { animation: spark .3s ease-out; }
+      @keyframes press { 40% { transform: scale(.84); } }
+      @keyframes spark { from { opacity: 1; transform: scale(.5); } 60% { opacity: 1; } to { opacity: 0; transform: none; } }
+    </style>
+  </head>
+  <body class="small">
+    <svg viewBox="0 0 29 28" aria-hidden="true">
+      <g class="sparks" fill="#111315"><path d="M2 12h2v-1h3v2H5v1H2z" /><path d="M1 5h3v1h2v2H3V7H1z" /><path d="M7 0h2v2h1v2H8V3H7z" /><path d="M15 1h2v2h-1v2h-2V3h1z" /></g>
+      <g class="arrow">
+        <path fill="#111315" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" paint-order="stroke" d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z" />
+        <path fill="#fff" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z" />
+        <path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z" />
+      </g>
+    </svg>
+  </body>
+</html>

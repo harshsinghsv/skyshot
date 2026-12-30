@@ -67,6 +67,32 @@ pub(crate) fn hop(x: i32, y: i32) -> bool {
     true
 }
 
+/// SkyShot's own cursor, which shows the user where a click is about to go. The interface draws
+/// it in a small window that lets every click through.
+pub trait Pointer: Send + Sync {
+    /// Moves it there and comes back once it has arrived, or as soon as `go` says no.
+    fn fly(&self, x: i32, y: i32, go: &dyn Fn() -> bool);
+    /// Puts it there at once, to keep up with a drag.
+    fn lead(&self, x: i32, y: i32);
+    fn tap(&self);
+    /// What it covers right now.
+    fn covers(&self) -> Vec<Rect>;
+    /// Keeps it out of pictures of the screen while the model's is taken.
+    fn unseen(&self, on: bool);
+}
+
+/// The title of the cursor's window. It isn't in anyone's way, so it doesn't count as ours.
+pub const POINTER_TITLE: &str = "SkyShot cursor";
+static POINTER: std::sync::OnceLock<Box<dyn Pointer>> = std::sync::OnceLock::new();
+
+pub fn set_pointer(p: impl Pointer + 'static) {
+    let _ = POINTER.set(Box::new(p));
+}
+
+pub(crate) fn pointer() -> Option<&'static dyn Pointer> {
+    POINTER.get().map(|p| &**p)
+}
+
 /// The window the user was in before they came to SkyShot.
 pub fn last_external() -> Option<Win> {
     list().into_iter().find(|w| !minimized(w.hwnd))

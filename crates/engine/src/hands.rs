@@ -38,11 +38,24 @@ impl Hands<'_> {
         Ok(self.gate.sleep(ms, self.epoch)?)
     }
 
+    /// Shows the user where this is going to be, before it is.
+    fn fly(&self, (x, y): (i32, i32)) -> R {
+        if let Some(p) = win::pointer() {
+            let g = self.gate;
+            p.fly(x, y, &|| !(g.stopped() || g.held() || g.yielding() || g.epoch() != self.epoch));
+        }
+        Ok(self.gate.check(self.epoch)?)
+    }
+
     pub fn click(&self, x: i32, y: i32, button: &str) -> R {
         self.gate.check(self.epoch)?;
+        self.fly((x, y))?;
         input::move_to(x, y, false)?;
         self.nap(10)?;
         let right = button == "right";
+        if let Some(p) = win::pointer() {
+            p.tap();
+        }
         for i in 1..=if button == "double" { 2 } else { 1 } {
             if i > 1 {
                 sleep(Duration::from_millis(40));
@@ -57,6 +70,7 @@ impl Hands<'_> {
 
     pub fn drag(&self, from: (i32, i32), to: (i32, i32)) -> R {
         self.gate.check(self.epoch)?;
+        self.fly(from)?;
         input::move_to(from.0, from.1, false)?;
         self.nap(15)?;
         input::button(from.0, from.1, false, true, 1)?;
@@ -72,6 +86,9 @@ impl Hands<'_> {
             if result.is_err() {
                 break;
             }
+            if let Some(p) = win::pointer() {
+                p.lead(at.0, at.1);
+            }
         }
         input::button(at.0, at.1, false, false, 1)?;
         result
@@ -81,6 +98,7 @@ impl Hands<'_> {
     pub fn scroll(&self, at: Option<(i32, i32)>, notches: i32, horizontal: bool) -> R {
         self.gate.check(self.epoch)?;
         if let Some((x, y)) = at {
+            self.fly((x, y))?;
             input::move_to(x, y, false)?;
             self.nap(8)?;
         }

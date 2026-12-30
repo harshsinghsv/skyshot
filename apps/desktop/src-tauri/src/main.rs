@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cursor;
+
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -135,7 +137,10 @@ fn on_event(app: &AppHandle, e: Event) {
                 let _ = w.set_focusable(false);
             }
             show(app);
+            app.state::<cursor::Cursor>().ready();
         }
+        // The user has the mouse now, or there's nothing left to do with it.
+        Event::State { state: "yielded" | "paused" } | Event::Finished { .. } => app.state::<cursor::Cursor>().home(),
         // A question nobody can see would leave the task waiting for ever.
         Event::Approval { .. } => show(app),
         _ => {}
@@ -464,6 +469,9 @@ fn main() {
             if let Some(w) = window(app.handle()) {
                 let _ = w.set_visible_on_all_workspaces(true);
             }
+            let cursor = cursor::Cursor::new(app.handle().clone());
+            win::set_pointer(cursor.clone());
+            app.manage(cursor);
             app.manage(Engine::new(Config::load(), rt, move |e| on_event(&h, e)));
 
             let open = MenuItem::with_id(app, "open", "Open SkyShot", true, None::<&str>)?;
