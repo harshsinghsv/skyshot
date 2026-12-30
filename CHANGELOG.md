@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.2.0] - 2026-12-30
 
 ### Safer
 - "Don't delete anything" is no longer taken as leave to delete. What you say last counts.
