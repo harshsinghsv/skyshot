@@ -181,7 +181,9 @@ async fn serve(l: TcpListener, seen: Requests) {
 
 /// The harmless window to operate, built with what each system already has.
 fn test_window() -> Command {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/");
+    // The desktop app runs this file too, from its own folder.
+    let up = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+    let dir = up.map(|d| d.join("crates/engine/examples")).find(|d| d.is_dir()).expect("the examples");
     let (program, args, file) = if cfg!(windows) {
         ("powershell", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"][..], "target.ps1")
     } else if cfg!(target_os = "macos") {
@@ -190,7 +192,7 @@ fn test_window() -> Command {
         ("python3", &[][..], "target.py")
     };
     let mut c = Command::new(program);
-    c.args(args).arg(format!("{dir}{file}"));
+    c.args(args).arg(dir.join(file));
     c
 }
 
@@ -288,6 +290,12 @@ impl Bench {
 #[tokio::main]
 async fn main() {
     win::dpi_aware();
+    run(|_| {}, |_| 0).await
+}
+
+/// `watch` hears every event. `before` gets the test window ahead of the first task, and says
+/// how many checks of its own failed.
+pub async fn run(watch: impl Fn(&Event) + Send + Sync + 'static, before: impl FnOnce(isize) -> u32) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", l.local_addr().unwrap());
     let seen: Requests = Default::default();
@@ -338,8 +346,12 @@ async fn main() {
     cfg.models.insert("custom".into(), "scripted".into());
     let log: Arc<Mutex<Vec<(Instant, Event)>>> = Default::default();
     let sink = log.clone();
-    let engine = Engine::new(cfg, tokio::runtime::Handle::current(), move |e| sink.lock().push((Instant::now(), e)));
-    let mut b = Bench { engine, log, eyes: Eyes::new(), target, failures: 0 };
+    let engine = Engine::new(cfg, tokio::runtime::Handle::current(), move |e| {
+        watch(&e);
+        sink.lock().push((Instant::now(), e))
+    });
+    let failures = before(target);
+    let mut b = Bench { engine, log, eyes: Eyes::new(), target, failures };
 
     // The first keystrokes after a Mac starts can take a second longer, whoever types them.
     // That's the system loading, so it's shown but not held against the timing below.

@@ -3942,6 +3942,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 name = "skyshot"
 version = "3.2.0"
 dependencies = [
+ "parking_lot",
  "serde",
  "serde_json",
  "skyshot-engine",
@@ -3952,6 +3953,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "x11rb",
 ]
 
 [[package]]
