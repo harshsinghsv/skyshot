@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up SkyShot on Windows</title>
+<meta name="description" content="Download SkyShot on Windows, connect an AI model and run your first task, step by step.">
+<meta property="og:title" content="Set up SkyShot on Windows">
+<meta property="og:description" content="From download to your first task, step by step.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://skyshot.harshhh.me/windows">
+<meta property="og:image" content="https://skyshot.harshhh.me/hero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8ccbfa">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.png" sizes="48x48" type="image/png">
+<link rel="apple-touch-icon" href="icon.png?2">
+<link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css?7">
+<style>
+.top{background:#88cff8 url("meadow.jpg") center 82% / cover no-repeat}
+.top .intro{padding:clamp(28px,4vw,56px) 16px clamp(96px,11vw,170px)}
+.top h1{font-size:clamp(42px,6.2vw,92px);margin:0 0 18px;max-width:none}
+.guide{width:min(760px,90%);margin-inline:auto;padding-block:clamp(56px,7vw,100px)}
+.steps{list-style:none;padding:0;display:grid;gap:clamp(48px,6vw,72px)}
+.steps h2,.more h2{font-size:clamp(28px,3vw,38px);max-width:none;margin-bottom:14px}
+.steps p,.more p,.steps li li{font-size:17px;color:#44484f;text-wrap:pretty}
+.steps p+p,.steps ul+p{margin-top:12px}
+.steps ul{padding-left:20px;margin-top:12px;display:grid;gap:10px}
+.guide b{color:var(--ink);font-weight:600}
+.steps img{display:block;width:100%;height:auto;margin-top:22px}
+.steps .get{display:inline-flex;margin:20px 0 0;padding:0 24px;background:var(--ink);color:#fff;text-decoration:none}
+.steps .get:hover{background:#33363d}
+.more{margin-top:clamp(64px,8vw,104px)}
+.more dl{border-top:1px solid #dfe3e8}
+.more dl div{display:grid;grid-template-columns:1fr 1.2fr;gap:20px;padding:14px 0;border-bottom:1px solid #dfe3e8}
+.more dd{color:#44484f}
+kbd{font:550 14px/1 var(--type);display:inline-block;padding:5px 8px;border-radius:7px;background:#eff1f3;color:var(--ink)}
+.more details{border-bottom:1px solid #dfe3e8}
+.more summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:16px;padding:16px 0;font-weight:570;font-size:17px}
+.more summary::after{content:"+";font-size:21px;line-height:1.2;transition:transform .2s}
+.more details[open] summary::after{transform:rotate(45deg)}
+.more details p{padding-bottom:18px}
+.end{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 24px;padding:24px 0 36px;border-top:1px solid #dfe3e8;font-size:15px}
+@media(max-width:560px){.top .intro{padding-bottom:88px}.more dl div{grid-template-columns:1fr;gap:4px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <nav class="wrap" aria-label="Main">
+    <a class="logo" href="./"><svg viewBox="0 0 29 28" aria-hidden="true" shape-rendering="crispEdges"><g fill="#111315"><path d="M8 6h3v1h2v1h2v1h2v1h2v1h2v1h2v1h2v1h2v3h-6v1h-3v3h-1v3h-1v3h-3v-2h-1v-3h-1v-3h-1v-3h-1v-3H9v-3H8z"/><path d="M1 5h3v1h2v2H3V7H1zM7 0h2v2h1v2H8V3H7zm8 1h2v2h-1v2h-2V3h1zM2 12h2v-1h3v2H5v1H2z"/></g><path fill="white" d="M10 9h3v1h2v1h2v1h2v1h2v1h2v1h-4v1h-3v4h-1v2h-1v-3h-1v-3h-1v-3h-1v-2h-1z"/><path fill="#a4b2c8" d="M14 16h2v4h-1v2h-1zm2-2h5v1h-2v1h-3z"/></svg>SkyShot</a>
+    <a class="git" href="https://github.com/harshsinghsv/skyshot" aria-label="SkyShot on GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.55 11.55 0 0 0-3.65 22.51c.58.11.79-.25.79-.56v-2.16c-3.21.7-3.89-1.36-3.89-1.36-.53-1.33-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.41-1.26.74-1.55-2.56-.29-5.26-1.28-5.26-5.71 0-1.26.45-2.29 1.19-3.1-.12-.3-.51-1.47.12-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.44-2.7 5.41-5.28 5.7.42.36.79 1.07.79 2.16v3.15c0 .31.21.68.8.56A11.55 11.55 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+  </nav>
+  <div class="intro">
+    <h1>SkyShot on Windows.</h1>
+    <p>From download to your first task.</p>
+  </div>
+</header>
+<main class="guide">
+  <ol class="steps">
+    <li>
+      <h2>1. Download it</h2>
+      <p>SkyShot is free and works on Windows 10 and 11.</p>
+      <a class="get" id="exe" href="https://github.com/harshsinghsv/skyshot/releases/download/v3.1.0/SkyShot_3.1.0_x64-setup.exe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+    </li>
+    <li>
+      <h2>2. Install it</h2>
+      <p>Open the file you downloaded and follow the installer. It doesn’t need admin rights.</p>
+      <p>If Windows shows a blue warning, choose <b>More info</b>, then <b>Run anyway</b>. You see it because SkyShot isn’t code-signed yet. Only do this with a file from this page or from SkyShot’s GitHub.</p>
+    </li>
+    <li>
+      <h2>3. Connect a model</h2>
+      <p>SkyShot needs an AI model to think with. Open SkyShot, choose <b>Connect a model</b>, then pick one of these:</p>
+      <ul>
+        <li><b>You pay for ChatGPT.</b> Choose ChatGPT, then <b>Continue with ChatGPT</b>, and sign in through your browser. Tasks count towards your plan’s limits.</li>
+        <li><b>You don’t.</b> Choose Google Gemini, then <b>Get a key</b>. Google has a free tier, with limits. Copy the key, paste it into SkyShot and choose <b>Connect</b>.</li>
+      </ul>
+      <p>If SkyShot asks you to pick a model, use the menu in the box where you type. With Gemini, start with a Flash model, because those are quick.</p>
+      <p>Treat a key like a password. Never post it or show it in a screenshot.</p>
+    </li>
+    <li>
+      <h2>4. Give it a task</h2>
+      <p>Type <b>Open YouTube</b> and press <kbd>Enter</kbd>. Then try something bigger, such as “Find me a flight to Lisbon on Friday”. You can change your mind while it works.</p>
+      <img src="readme/home.webp" width="1120" height="340" alt="SkyShot’s box, with Find me a flight to Lisbon on Friday typed in" loading="lazy">
+      <p style="margin-top:22px">SkyShot asks before it pays, sends or deletes. It can miss an unusual button, so watch it when a task matters.</p>
+      <img src="readme/approval.webp" width="1120" height="320" alt="SkyShot asking for approval before it clicks Pay, with Don’t and Allow buttons" loading="lazy">
+    </li>
+    <li>
+      <h2>5. Talk to it, if you like</h2>
+      <p>Click the sound wave and say what you need. A Gemini key covers voice too.</p>
+      <p>With ChatGPT, voice needs one more thing. Open Settings and find <b>Voice</b>. Add a key there, or choose <b>Download</b> to have speech understood on your own computer.</p>
+    </li>
+  </ol>
+
+  <section class="more">
+    <h2>Good to know</h2>
+    <dl>
+      <div><dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd></dt><dd>Opens or hides SkyShot</dd></div>
+      <div><dt><kbd>Esc</kbd> twice</dt><dd>Stops it right away</dd></div>
+      <div><dt>Move your mouse</dt><dd>SkyShot waits, then carries on after you let go</dd></div>
+      <div><dt>Say or type a correction</dt><dd>It drops the old plan and follows the new one</dd></div>
+    </dl>
+  </section>
+
+  <section class="more">
+    <h2>If something goes wrong</h2>
+    <details><summary>My key doesn’t work</summary><p>Copy it again and check that nothing is missing at the start or end. Make sure you pasted it under the provider it came from.</p></details>
+    <details><summary>It’s slow, or stops because of a limit</summary><p>Free tiers only allow so many requests. Wait a while, or switch to another model in the box where you type.</p></details>
+    <details><summary>What can the AI company see?</summary><p>What’s on your screen goes to the provider you chose while SkyShot works, so close anything private first. To keep it on your computer, connect Ollama or LM Studio instead.</p></details>
+    <details><summary>I’m still stuck</summary><p><a href="https://github.com/harshsinghsv/skyshot/issues" target="_blank" rel="noopener">Open an issue on GitHub</a> and say what you did and what SkyShot showed. Leave your key out of it.</p></details>
+  </section>
+</main>
+<div class="guide end" style="padding-block:24px 36px"><a href="./">SkyShot home</a><a href="./#start">Mac and Linux downloads</a></div>
+<script>
+// The link above already works. This only moves it on when a newer version is out.
+fetch("https://api.github.com/repos/harshsinghsv/skyshot/releases/latest").then((r) => r.json()).then(({ assets }) => {
+  const f = assets.find((a) => a.name.endsWith("x64-setup.exe"));
+  if (f) document.getElementById("exe").href = f.browser_download_url;
+}).catch(() => {});
+</script>
+</body>
+</html>

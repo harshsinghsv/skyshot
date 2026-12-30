@@ -82,6 +82,8 @@ Only download SkyShot from this repository. Every file is built from this code b
 
 SkyShot looks for new versions by itself. When there is one, press **Update** and it downloads, installs and reopens. If you installed the .deb or .rpm, the button opens the download page instead.
 
+New to this? Follow the [step-by-step Windows guide](https://skyshot.harshhh.me/windows).
+
 When SkyShot opens:
 
 1. Choose **Connect a model**, paste a key from your AI provider or sign in with ChatGPT, and pick a model.
