@@ -120,12 +120,18 @@ impl Cursor {
         if let Ok(h) = w.hwnd() {
             win::appear(h.0 as isize, on);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         let _ = if on { w.show() } else { w.hide() };
-        // GTK has nothing to set this on until the window is up, and asking sooner ends the app.
+        // When a window goes away here, the one being typed into can lose the keyboard. So it
+        // stays up once it has been shown, and only what's in it goes.
         #[cfg(target_os = "linux")]
-        if on {
-            let _ = w.set_ignore_cursor_events(true);
+        {
+            let _ = w.eval(format!("document.body.classList.toggle('gone', {})", !on));
+            if on && !w.is_visible().unwrap_or(false) {
+                let _ = w.show();
+                // GTK has nothing to set this on until the window is up, and asking sooner ends the app.
+                let _ = w.set_ignore_cursor_events(true);
+            }
         }
     }
 
@@ -239,9 +245,10 @@ impl Pointer for Cursor {
             let s = now.scale;
             Rect { x: (x - left * s) as i32, y: (y - left * s) as i32, w: (size * s) as i32, h: (size * s) as i32 }
         };
-        let mut all = vec![rect(3.0, 34.0)];
+        // With its shadow.
+        let mut all = vec![rect(6.0, 40.0)];
         if now.tapped.is_some_and(|t| t.elapsed() < SPARKS) {
-            all.push(rect(17.0, 32.0));
+            all.push(rect(20.0, 38.0));
         }
         all
     }

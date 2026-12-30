@@ -54,7 +54,11 @@ fn tip(app: &AppHandle) -> Option<(f64, f64)> {
     Some(all)
 }
 
-fn visible(app: &AppHandle) -> bool {
+/// On Linux the window stays up, and the pictures show whether anything is in it.
+fn visible(app: &AppHandle, c: &Cursor) -> bool {
+    if cfg!(target_os = "linux") {
+        return !c.covers().is_empty();
+    }
     app.get_webview_window("cursor").is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
@@ -85,7 +89,7 @@ fn alone(app: &AppHandle, c: &Cursor, target: isize) -> u32 {
     rest(700);
     let front = win::foreground_hwnd();
     check("the test window is in front", front == target, format!("({front}, not {target})"));
-    check("stays in the logo at first", !visible(app) && c.covers().is_empty(), String::new());
+    check("stays in the logo at first", !visible(app, c) && c.covers().is_empty(), String::new());
     let r = win::info(target).map(|w| w.rect).unwrap_or_default();
     let screen = win::display_of(target);
     let own = win::own_rects();
@@ -100,7 +104,7 @@ fn alone(app: &AppHandle, c: &Cursor, target: isize) -> u32 {
         let took = t.elapsed();
         let near = || tip(app).is_some_and(|p| (p.0 - to.0 as f64).abs() < 2.0 && (p.1 - to.1 as f64).abs() < 2.0);
         let there = soon(near);
-        check("lands where it should", there && visible(app) && took < Duration::from_millis(600), format!("({to:?}, is at {:?}, {took:?})", tip(app)));
+        check("lands where it should", there && visible(app, c) && took < Duration::from_millis(600), format!("({to:?}, is at {:?}, {took:?})", tip(app)));
     }
     rest(400);
     let after = capture::thumb(around);
@@ -121,7 +125,7 @@ fn alone(app: &AppHandle, c: &Cursor, target: isize) -> u32 {
     let stop = c.covers();
     check("stops halfway when told", n.get() == 5, format!("({stop:?})"));
     c.home();
-    check("goes home", soon(|| !visible(app) && c.covers().is_empty()), String::new());
+    check("goes home", soon(|| !visible(app, c) && c.covers().is_empty()), String::new());
     check("and still leaves the keyboard alone", win::foreground_hwnd() == front, format!("({})", win::foreground_hwnd()));
     rest(300);
     picture("4-home-again");
