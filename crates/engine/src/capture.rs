@@ -84,6 +84,20 @@ impl Thumb {
         })
     }
 
+    /// Whether what's around a place on screen is mostly something else by now.
+    pub fn changed_at(&self, before: &Thumb, area: Rect, x: i32, y: i32) -> bool {
+        let (cx, cy) = ((x - area.x) * TW / area.w.max(1), (y - area.y) * TH / area.h.max(1));
+        let (mut n, mut differ) = (0, 0);
+        for (px, py) in (cy - 1..=cy + 1).flat_map(|py| (cx - 2..=cx + 2).map(move |px| (px, py))) {
+            if (0..TW).contains(&px) && (0..TH).contains(&py) {
+                let i = (py * TW + px) as usize;
+                n += 1;
+                differ += (self.0[i].abs_diff(before.0[i]) > 10) as i32;
+            }
+        }
+        differ * 2 > n
+    }
+
     /// Where a cell is on screen.
     fn at(i: usize, area: Rect) -> (i32, i32) {
         let (cx, cy) = (i as i32 % TW, i as i32 / TW);
@@ -119,6 +133,21 @@ impl Thumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_when_a_place_has_changed() {
+        let area = Rect { x: 0, y: 0, w: 1600, h: 1000 };
+        let blank = Thumb(vec![0; (TW * TH) as usize]);
+        let mut popup = blank.clone();
+        (40..60).for_each(|y| (50..90).for_each(|x| popup.0[(y * TW + x) as usize] = 200));
+        assert!(popup.changed_at(&blank, area, 700, 500));
+        assert!(!popup.changed_at(&blank, area, 100, 100));
+        assert!(!popup.changed_at(&blank, area, 1599, 999));
+        // A caret or a pointer there is nothing.
+        let mut dot = blank.clone();
+        dot.0[(50 * TW + 70) as usize] = 200;
+        assert!(!dot.changed_at(&blank, area, 705, 505));
+    }
 
     #[test]
     fn background_flicker_is_not_a_result() {

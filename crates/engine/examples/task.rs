@@ -28,14 +28,21 @@ async fn main() {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     let t = Instant::now();
-    engine.submit(task);
+    // PICK_UP goes on with the task that was cut off, and starts over if there is none.
+    if std::env::var_os("PICK_UP").is_some() && engine.unfinished().as_ref() == Some(task) {
+        println!("Picking it up again.");
+        engine.pick_up(true);
+    } else {
+        engine.submit(task);
+    }
     while let Some(e) = rx.recv().await {
         let at = t.elapsed().as_secs_f64();
         match e {
             Event::Action { label, ok, .. } => println!("{at:6.1}s {} {label}", if ok { " " } else { "x" }),
             Event::Approval { question } => {
                 println!("{at:6.1}s asked for approval: {question}");
-                engine.approve(std::env::var_os("APPROVE").is_some());
+                // Nobody can look whether it was done, so not doing it twice comes first.
+                engine.approve(std::env::var_os("APPROVE").is_some() && !question.contains("may already have been done"));
             }
             Event::Error { message } => println!("{at:6.1}s {message}"),
             Event::Finished { status, message, actions, .. } => {

@@ -488,7 +488,7 @@ impl<N> Found<N> {
         }
         // A label is short. Text is there to be read, so it gets more room.
         el.name = clip(&el.name, if el.kind == "Text" { 300 } else { 80 });
-        el.value = if el.password { "(hidden)".into() } else { clip_lines(&el.value, 300) };
+        el.value = if el.password || crate::safety::sensitive(&el.name) && !el.value.is_empty() { "(hidden)".into() } else { clip_lines(&el.value, 300) };
         // One digit or letter can be a tile of a game. One dot or bar is decoration.
         if el.kind == "Text" && (!el.name.chars().any(char::is_alphanumeric) && el.name.chars().count() < 2 || self.texts >= MAX_TEXT) {
             return;

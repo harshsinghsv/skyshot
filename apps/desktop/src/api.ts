@@ -47,6 +47,8 @@ export interface Snapshot {
   speech_here: boolean;
   /** How big a download that is, in MB. */
   speech_size: number;
+  /** A task that was cut off when SkyShot closed. */
+  unfinished: string | null;
 }
 
 export type RunState = "thinking" | "acting" | "paused" | "yielded" | "hearing" | "approval";
@@ -85,6 +87,7 @@ export const api = {
   signInCancel: () => invoke<void>("sign_in_cancel"),
   disconnect: (provider: string) => invoke<void>("disconnect", { provider }),
   submit: (text: string) => invoke<void>("submit", { text }),
+  pickUp: (yes: boolean) => invoke<void>("pick_up", { yes }),
   stop: () => invoke<void>("stop"),
   pause: (on: boolean) => invoke<void>("pause", { on }),
   approve: (yes: boolean) => invoke<void>("approve", { yes }),

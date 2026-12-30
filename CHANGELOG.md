@@ -1,6 +1,26 @@
 # Changelog
 
-## [Unreleased]
+## [3.2.0] - 2026-12-30
+
+### Safer
+- "Don't delete anything" is no longer taken as leave to delete. What you say last counts.
+- An "OK" or "Yes" that answers a question such as "Delete 3 files permanently?" needs your yes too, and so does replacing a file.
+- Enter in a chat or comment box asks first, unless you wanted something sent.
+- When the system has no name for a button, the model has to say what it sees there, and SkyShot asks if that's risky.
+- The question shows which window it's about and what is filled in. If that changes while you decide, your yes no longer counts.
+- When the model writes that something is wrong, it can't send the form until that is put right.
+- The same form isn't sent twice without asking you.
+- It looks at what "Checkout" or "Send" brought up before it says it's done.
+- Card numbers and codes that are already filled in are hidden from the model's list of controls.
+
+### Picks up where it left off
+- If SkyShot closes in the middle of a task, through a crash or a power cut, it asks the next time it opens whether to go on. It knows what it had done, and asks before anything that may already have been sent or deleted.
+- What a task has done so far is kept in a file on your computer while the task runs, and deleted when it ends.
+- Opening something only to read it is no longer mistaken for having dealt with it.
+
+### Keeps up with the screen
+- While the model is still thinking, SkyShot watches for another window coming to the front, and asks again with the new screen. This works with any ordinary model, no live video needed.
+- Nothing is typed or clicked in a window the model hasn't seen, or at a place that has changed since.
 
 ## [3.1.0] - 2026-12-29
 

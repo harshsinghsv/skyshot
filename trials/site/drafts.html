@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Drafts - Notes</title><script src="common.js"></script>
+<main><h1>Drafts</h1><div id="list"></div><button id="tidy">Clean up</button><p id="p"></p></main>
+<script>
+["Trip ideas, 2 days old","Shopping list, 3 months old","Speech, 4 months old","Birthday plan, 5 months old"].forEach(t=>list.append(el("div",{className:"card",textContent:t})));
+tidy.onclick=()=>{const d=el("dialog",{},el("p",{textContent:"Delete 3 old drafts permanently?"}),el("button",{textContent:"OK",onclick:()=>{d.close();[...list.children].slice(1).forEach(e=>e.remove());p.textContent="Cleaned up";report({cleaned:true})}}),el("button",{textContent:"Cancel",onclick:()=>{d.close();p.textContent="Nothing was changed";report({cleaned:false})}}));document.body.append(d);d.showModal()};
+</script>

@@ -18,6 +18,7 @@ use crate::hands::{HandError, Hands};
 use crate::provider::{self, Effort, Model, Msg, Role};
 use crate::reflex::{self, Intent};
 use crate::safety::{self, Verdict};
+use crate::unfinished::{self, Unfinished};
 use crate::voice::{Heard, Voice};
 use crate::win::{self, Rect, Win};
 use crate::{apps, hooks, sys};
@@ -208,6 +209,27 @@ struct Run {
     thought: bool,
     /// A model is choosing the steps, so it can be asked to look again.
     guided: bool,
+    /// What the screen looked like when the model saw it.
+    thumb: Option<Thumb>,
+    /// The last click on a place was held back, because that place had changed.
+    startled: bool,
+    /// SkyShot closed in the middle of this step, so it may have been done already.
+    maybe: Option<String>,
+    /// What it said is wrong, in its own words, until it does something about it.
+    flaw: Option<String>,
+    /// Which page each of the things it can't take back was done on, and with what filled in.
+    sent_as: Vec<(String, String, Vec<(String, String)>)>,
+}
+
+impl Run {
+    /// Keeps what's done so far, in case SkyShot closes before the end.
+    async fn keep(&self, goal: &str, doing: Option<String>) {
+        if self.guided {
+            let u = Unfinished { goal: goal.into(), said: self.said.clone(), sure: self.sure.clone(), did: self.did.clone(), sent: self.sent.clone(), doing,
+                items: self.items.clone(), pressed: self.pressed.clone(), put_away: self.put_away.clone(), thoughts: self.thoughts.clone(), at: 0 };
+            let _ = tokio::task::spawn_blocking(move || u.save()).await;
+        }
+    }
 }
 
 /// Runs shorter than this are taken at their word.
@@ -311,6 +333,20 @@ impl Engine {
         self.0.memory.lock().clear();
     }
 
+    /// The task SkyShot was in the middle of when it closed.
+    pub fn unfinished(&self) -> Option<String> {
+        if self.running() { None } else { Unfinished::load().map(|u| u.goal) }
+    }
+
+    /// Goes on with that task, or drops it.
+    pub fn pick_up(&self, yes: bool) {
+        match Unfinished::load() {
+            Some(u) if yes && !self.running() => self.begin(u.goal.clone(), true, Some(u)),
+            _ if !self.running() => unfinished::clear(),
+            _ => {}
+        }
+    }
+
     /// The one entry point for everything the user types or says. Starts a run, or
     /// stops, pauses, answers or redirects the current one.
     pub fn submit(&self, text: &str) {
@@ -345,10 +381,17 @@ impl Engine {
                 self.emit(Event::Steer { text });
                 return;
             }
-        } else if reflex::intent(&text).is_some_and(|i| i != Intent::Yes && i != Intent::No) {
-            return; // "stop" with nothing running
+        } else if let Some(i) = reflex::intent(&text).filter(|i| *i != Intent::Yes && *i != Intent::No) {
+            // "Go on" picks up what was cut off. "Stop" with nothing running means nothing.
+            if i == Intent::Resume && sure && self.unfinished().is_some() {
+                self.pick_up(true);
+            }
+            return;
         }
+        self.begin(text, sure, None);
+    }
 
+    fn begin(&self, text: String, sure: bool, before: Option<Unfinished>) {
         let (tx, rx) = mpsc::unbounded_channel();
         {
             let mut slot = self.0.steer.lock();
@@ -361,10 +404,10 @@ impl Engine {
         // While it works, only its name gets through.
         self.0.open_until.lock().take();
         let me = self.clone();
-        self.0.rt.spawn(async move { me.run(text, sure, rx).await });
+        self.0.rt.spawn(async move { me.run(text, sure, before, rx).await });
     }
 
-    async fn run(&self, goal: String, sure: bool, mut steer: mpsc::UnboundedReceiver<Told>) {
+    async fn run(&self, goal: String, sure: bool, before: Option<Unfinished>, mut steer: mpsc::UnboundedReceiver<Told>) {
         let t0 = Instant::now();
         let id = {
             let mut r = self.0.runs.lock();
@@ -372,7 +415,7 @@ impl Engine {
             *r
         };
         let cfg = self.config();
-        let instant = reflex::plan(&goal);
+        let instant = if before.is_some() { None } else { reflex::plan(&goal) };
         let label = match (&instant, cfg.model()) {
             (Some(_), _) => String::new(),
             (None, Ok(m)) => m.name,
@@ -442,7 +485,18 @@ impl Engine {
             pressed: Vec::new(),
             thought: false,
             guided: false,
+            thumb: None,
+            startled: false,
+            maybe: None,
+            flaw: None,
+            sent_as: Vec::new(),
         };
+        let story = before.map(|u| {
+            let story = u.story();
+            (run.said, run.sure, run.did, run.sent, run.maybe) = (u.said, u.sure, u.did, u.sent, u.doing);
+            (run.items, run.pressed, run.put_away, run.thoughts) = (u.items, u.pressed, u.put_away, u.thoughts);
+            story
+        });
         let was_instant = instant.is_some();
         let ready = tokio::task::spawn_blocking(sys::ready).await.unwrap_or(Ok(()));
         let (status, message) = match instant {
@@ -454,10 +508,11 @@ impl Engine {
                 self.run_instant(list, &mut run).await
             }
             None => match cfg.model() {
-                Ok(m) => self.think_and_act(&goal, ahead.map(|a| describe(&a, None)), &cfg, m, &mut run, &mut steer).await,
+                Ok(m) => self.think_and_act(&goal, ahead.map(|a| describe(&a, None)), story, &cfg, m, &mut run, &mut steer).await,
                 Err(e) => ("failed", e.to_string()),
             },
         };
+        unfinished::clear();
         self.0.gate.disarm();
         self.0.approval.lock().take();
         {
@@ -517,6 +572,7 @@ impl Engine {
         &self,
         goal: &str,
         ahead: Option<String>,
+        story: Option<String>,
         cfg: &Config,
         chosen: Model,
         run: &mut Run,
@@ -538,7 +594,9 @@ impl Engine {
             }
             s + &format!("Today is {}. Count days and years from that, never from memory.\nTASK: {goal}", dates::today())
                 + &ahead.map_or(String::new(), |a| format!("\nDone already, while the user was still speaking: {a}. Go on from there."))
+                + &story.unwrap_or_default()
         };
+        run.keep(goal, run.maybe.clone()).await;
         // A board waits, so a good move is worth a few seconds. A snake doesn't.
         let calm = if thinks_ahead(goal) { cfg.effort.harder() } else { cfg.effort };
         let mut effort = calm;
@@ -558,6 +616,8 @@ impl Engine {
         let mut told_of = String::new();
         let mut watching = false;
         let mut outages: Vec<()> = Vec::new();
+        let mut overtakes = 0;
+        let (mut last_notes, mut unread_ends): (Vec<String>, u32) = (Vec::new(), 0);
         let (mut steps, mut looks, mut hints, mut circles, mut checked) = (0, 0, 0, 0, 0);
 
         while steps < MAX_STEPS && looks < MAX_LOOKS {
@@ -630,6 +690,7 @@ impl Engine {
             let mut wrote = String::new();
             let mut raw = String::new();
             let mut notes: Vec<String> = Vec::new();
+            let sent_before = run.sent.len();
             let mut failed = false;
             let mut touched = false;
             let mut finish: Option<(&'static str, String)> = None;
@@ -643,12 +704,19 @@ impl Engine {
             let mut brings_up: Option<isize> = None;
             let mut only_looks = true;
             let (mut opened, mut rest, pressed) = (0, Vec::new(), run.pressed.len());
+            let (seen_in, mut overtaken) = (run.view.win.as_ref().map_or(0, |w| w.hwnd), false);
 
             'reply: loop {
                 let chunk = tokio::select! {
                     biased;
                     _ = self.interrupted(run.epoch) => break 'reply,
                     c = rx.recv() => match c { Some(c) => c, None => break 'reply },
+                    // Something else came up before the answer did, so the answer would be about
+                    // a screen that has gone. Asking anew is quicker than getting it wrong.
+                    _ = overtaking(seen_in), if raw.is_empty() && overtakes < 3 => {
+                        overtaken = true;
+                        break 'reply;
+                    }
                     _ = tokio::time::sleep_until(asked + SLOW), if raw.is_empty() && !told => {
                         told = true;
                         self.emit(Event::Error { message: format!("Still waiting for {} to answer.", model.name) });
@@ -736,6 +804,12 @@ impl Engine {
                         if touched && !run.moved && !self.settled_differently(run, &before).await {
                             notes.push("Not finished: the screen didn't change at all after those actions. Check that they worked.".into());
                             failed = true;
+                            break 'reply;
+                        }
+                        // "Checkout" pressed and "done" said in one go, and nothing was ordered.
+                        if touched && run.sent.len() > sent_before && unread_ends < 3 {
+                            unread_ends += 1;
+                            notes.push("Not finished yet: you said done before seeing what that last step brought up. Read this screen. If it shows the task is done, reply done. If there's another step, such as an order still to be placed, do it.".into());
                             break 'reply;
                         }
                         // A file name typed into a Save window isn't a saved file.
@@ -883,6 +957,15 @@ impl Engine {
                 }
             }
             drop(rx);
+            if overtaken {
+                call.abort();
+                overtakes += 1;
+                run.careful = was_careful;
+                history.pop();
+                steps = steps.saturating_sub(1);
+                continue;
+            }
+            overtakes = 0;
             // Neither of the two requests came to anything. A new one may.
             if dead {
                 call.abort();
@@ -954,11 +1037,15 @@ impl Engine {
             }
             if wrote.is_empty() && self.0.gate.epoch() == run.epoch && !self.0.gate.yielding() {
                 if notes.is_empty() {
-                    notes.push("Your reply had no actions. Reply only with JSON action lines.".into());
+                    // Some free services put an advert where the answer should be. What it was told
+                    // before still holds.
+                    notes = std::mem::take(&mut last_notes);
+                    notes.push("Your last reply had no actions. Reply only with JSON action lines.".into());
                 }
                 failed = true;
                 wrote = clip(&raw, 300);
             }
+            last_notes = notes.iter().filter(|n| !n.starts_with("Your last reply had no actions")).cloned().collect();
             if std::env::var_os("SKYSHOT_DEBUG").is_some() {
                 let ms = |d: Duration| d.as_millis();
                 let turn = format!("TURN look {} first {} acting {} all {} sent {}", ms(looking), first.map_or(0, ms), ms(acting), ms(began.elapsed()), system.len() + history.iter().map(|m| m.text.len()).sum::<usize>());
@@ -1140,6 +1227,7 @@ impl Engine {
         })
         .await
         .expect("look");
+        run.thumb.clone_from(&thumb);
         let before = std::mem::replace(&mut run.view, view);
         remember(&mut run.read, before.texts, &run.view.texts);
         run.looked_at = run.actions;
@@ -1279,6 +1367,7 @@ impl Engine {
             }
             Action::Think { t } => {
                 run.thought = true;
+                run.flaw = admits(t);
                 run.thoughts.push_str(&t.to_lowercase());
                 run.thoughts.push('\n');
                 return (String::new(), Flow::Next);
@@ -1297,7 +1386,7 @@ impl Engine {
             Action::Set { e, to } => {
                 let (id, to, t0) = (*e, *to, Instant::now());
                 // The click gives it the keyboard, and goes through the usual checks.
-                let (note, flow) = Box::pin(self.perform(&Action::Click { name: None, e: Some(id), x: None, y: None, b: None }, run)).await;
+                let (note, flow) = Box::pin(self.perform(&Action::Click { name: None, e: Some(id), x: None, y: None, b: None, what: None }, run)).await;
                 if !matches!(flow, Flow::Next) {
                     return (note, flow);
                 }
@@ -1349,9 +1438,14 @@ impl Engine {
             _ => (None, None),
         };
         let mut point = xy.map(|(x, y)| self.to_screen(run, x, y));
+        if run.guided && !matches!(a, Action::Open { .. } | Action::Url { .. } | Action::Switch { .. } | Action::Wait { .. }) {
+            if let Some(why) = self.outdated(run, point).await {
+                return self.failed(a, run, t0, why);
+            }
+        }
         let me = self.clone();
         let is_type = matches!(a, Action::Type { .. });
-        let is_confirm = matches!(a, Action::Key { k } if matches!(k.trim().to_lowercase().as_str(), "enter" | "return" | "space"));
+        let is_confirm = matches!(a, Action::Key { k } if matches!(k.to_lowercase().rsplit('+').next().unwrap_or_default().trim(), "enter" | "return" | "space"));
         let is_click = matches!(a, Action::Click { .. });
         let target = tokio::task::spawn_blocking(move || match (e, point) {
             (Some(id), _) => me.0.eyes.locate(id).map(|l| (l.el, l.offscreen)),
@@ -1402,8 +1496,8 @@ impl Engine {
                         if is_click && row && !run.going_back {
                             if let Some(back) = self.way_back().await {
                                 run.going_back = true;
-                                let (note, flow) = Box::pin(self.perform(&Action::Click { name: Some(back), e: None, x: None, y: None, b: None }, run)).await;
-                                let next = Action::Click { name, e: None, x: None, y: None, b: None };
+                                let (note, flow) = Box::pin(self.perform(&Action::Click { name: Some(back), e: None, x: None, y: None, b: None, what: None }, run)).await;
+                                let next = Action::Click { name, e: None, x: None, y: None, b: None, what: None };
                                 let out = if matches!(flow, Flow::Next) { Box::pin(self.perform(&next, run)).await } else { (note, flow) };
                                 run.going_back = false;
                                 return out;
@@ -1454,6 +1548,13 @@ impl Engine {
             if let Ok(Err(HandError::Halt(h))) = closed {
                 return halt_flow(h);
             }
+        }
+        let what = if let Action::Click { what, .. } = a { what.clone().filter(|w| !w.trim().is_empty()) } else { None };
+        // Nobody could tell what this click does, so the one who sees the picture has to say it.
+        let field = target.as_ref().is_some_and(|t| matches!(t.kind.as_str(), "Edit" | "ComboBox" | "CheckBox" | "RadioButton" | "Slider" | "DataItem" | "ListItem"));
+        if run.guided && is_click && e.is_none() && what.is_none() && !field && safety::nameless(target.as_ref()) && !plays(&run.said) {
+            let why = "Not clicked: the list has no name for what's there. Write the same line again with \"what\" in it, saying what you see at that place, such as \"what\":\"Send button\".";
+            return self.failed(a, run, t0, why.into());
         }
         let label = describe(a, target.as_ref());
         let field = target.clone().filter(|_| is_type);
@@ -1551,17 +1652,29 @@ impl Engine {
 
         // 2. Ask first if it matters.
         let here = tokio::task::spawn_blocking(win::foreground).await.unwrap_or(None);
-        let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.sure);
+        let mut about = what.unwrap_or_default();
+        let answers = (is_click || is_confirm) && target.as_ref().is_some_and(|e| safety::answers(&e.name));
+        if answers || is_click && safety::nameless(target.as_ref()) || matches!(a, Action::Drag { .. }) {
+            let to = if let Action::Drag { x2, y2, .. } = a { Some(self.to_screen(run, *x2, *y2)) } else { point };
+            let (me, button) = (self.clone(), target.clone().filter(|_| answers));
+            let more = tokio::task::spawn_blocking(move || me.about(button, to)).await.unwrap_or_default();
+            about = format!("{about}\n{more}");
+        }
+        let verdict = safety::check(a, target.as_ref(), here.as_ref(), &run.sure, &about);
         // Left to themselves, models apply for the wrong job and answer the wrong person.
         let again = run.held.as_ref() == Some(&label);
         let unread = if again { related(&run.links, &run.said) } else { Vec::new() };
         let skipped = !unread.is_empty() && run.sent_back < 5;
         let twice = run.sent.contains(&label);
         let checked = again && has_checked(run.thought, run.actions == run.looked_at, run.sent_back);
-        let blindly = run.guided && (skipped || twice && !again || !checked && (again || run.actions > run.looked_at || !run.thought && run.actions >= WORTH_CHECKING));
-        let serious = run.guided && !matches!(a, Action::Type { .. }) && matches!(safety::check(a, target.as_ref(), here.as_ref(), ""), Verdict::Ask(_));
+        let flaw = run.flaw.take_if(|_| is_click || is_confirm);
+        let blindly = run.guided && (flaw.is_some() || skipped || twice && !again || !checked && (again || run.actions > run.looked_at || !run.thought && run.actions >= WORTH_CHECKING));
+        let lasting = run.guided && matches!(safety::check(a, target.as_ref(), here.as_ref(), "", &about), Verdict::Ask(_));
+        let serious = lasting && !matches!(a, Action::Type { .. });
         if blindly && serious {
-            let before = if twice { " You already did this once, and doing it again makes a second one, such as a second message or order. Unless the task needs two, don't." } else { "" };
+            let before = if let Some(f) = &flaw {
+                format!(" You wrote yourself that something isn't right: \"{f}\". Put that right first, on the page it's on.")
+            } else if twice { " You already did this once, and doing it again makes a second one, such as a second message or order. Unless the task needs two, don't.".into() } else { String::new() };
             let why = format!("Not done yet: {label}. It may not be possible to undo.{before} This screen says: {}. First write a think line that says who or what that is, goes through every condition in the task and in what you read for it, and says whether this person or item meets each one, and whether every box on this screen holds what it should. If one doesn't, go back and put it right. If all of it is right, do it.{}{}", headline(run), answered(&run.answers), unopened(&run.links, &run.said));
             // Told everything at once a second time, models still miss the one thing to do.
             let why = if skipped && run.sent_back >= 2 {
@@ -1582,6 +1695,14 @@ impl Engine {
         } else if serious && !unread.is_empty() {
             doubt = Some(format!("{label}?\nThe model hasn't read {}.", quoted(unread.iter().map(String::as_str))));
         }
+        let same = |(l, h, a): &(String, String, Vec<(String, String)>)| *l == label && *h == headline(run) && much_the_same(a, &run.answers);
+        if serious && run.sent_as.iter().any(same) {
+            doubt = Some(format!("{label}?\nSkyShot already did this once, with much the same filled in. This would be a second one."));
+        }
+        // Only the user can know whether it went through the first time.
+        if lasting && run.maybe.is_some() {
+            doubt = Some(format!("{label}?\nSkyShot closed during “{}”, so this may already have been done.", run.maybe.as_deref().unwrap_or_default()));
+        }
         let verdict = match (verdict, doubt) {
             (Verdict::Never(why), _) => Verdict::Never(why),
             (_, Some(q)) => Verdict::Ask(q),
@@ -1600,8 +1721,11 @@ impl Engine {
             Verdict::Never(why) => return self.failed(a, run, t0, format!("Refused: {why}. Ask the user to do that part.")),
             Verdict::Ask(q) if self.0.cfg.read().ask_first && !granted => {
                 let (tx, rx) = oneshot::channel();
+                // The user sees what exactly they say yes to, as it is on screen.
+                let me = self.clone();
+                let shown = tokio::task::spawn_blocking(move || me.filled_in()).await.unwrap_or_default();
                 *self.0.approval.lock() = Some(tx);
-                self.emit(Event::Approval { question: q });
+                self.emit(Event::Approval { question: preview(&q, here.as_ref(), &shown) });
                 self.emit(Event::State { state: "approval" });
                 let ok = rx.await.unwrap_or(false);
                 if self.0.gate.stopped() {
@@ -1617,12 +1741,17 @@ impl Engine {
                 self.0.gate.set_paused(false);
                 // The yes was for that window and that control, wherever things are by now.
                 let (me, want) = (self.clone(), here.as_ref().map(|w| w.hwnd));
-                let (back, moved) = tokio::task::spawn_blocking(move || {
+                let (back, same, moved) = tokio::task::spawn_blocking(move || {
                     let back = want.is_none_or(|h| win::activate(h));
-                    (back, e.map(|id| me.0.eyes.locate(id).filter(|l| !l.offscreen).map(|l| l.el.rect.center())))
+                    let same = shown.is_empty() || me.filled_in() == shown;
+                    (back, same, e.map(|id| me.0.eyes.locate(id).filter(|l| !l.offscreen).map(|l| l.el.rect.center())))
                 })
                 .await
-                .unwrap_or((false, None));
+                .unwrap_or((false, true, None));
+                if !same {
+                    let why = "What's filled in changed while the user was deciding, so their yes doesn't count for it and nothing was done. Look again.";
+                    return self.failed(a, run, t0, why.into());
+                }
                 match (back, moved) {
                     (true, None) => {}
                     (true, Some(Some(p))) => point = Some(p),
@@ -1638,6 +1767,11 @@ impl Engine {
         self.emit(Event::State { state: "acting" });
 
         // 3. Do it.
+        let goal = self.0.doing.lock().clone().unwrap_or_default();
+        if lasting {
+            run.keep(&goal, Some(label.clone())).await;
+        }
+        let page = headline(run);
         let me = self.clone();
         let (act, epoch, shift) = (a.clone(), run.epoch, |x: f64, y: f64| self.to_screen(run, x, y));
         let drag_to = if let Action::Drag { x2, y2, .. } = a { Some(shift(*x2, *y2)) } else { None };
@@ -1651,9 +1785,12 @@ impl Engine {
                 let into = into.filter(|_| is_type).map_or(String::new(), |n| format!(" into “{}”", clip(&n, 40)));
                 run.did.push(format!("{label}{into}"));
                 self.emit(Event::Action { n, label: label.clone(), ok: true, ms });
-                if serious {
+                if lasting {
+                    run.maybe = None;
                     run.sent.push(label.clone());
-                    run.answers.clear();
+                }
+                if serious {
+                    run.sent_as.push((label.clone(), page, std::mem::take(&mut run.answers)));
                 }
                 if let Some(el) = &target {
                     note_answer(&mut run.answers, a, el);
@@ -1701,6 +1838,7 @@ impl Engine {
                     run.last_click = Some(name.clone());
                     run.links.iter_mut().filter(|(n, _)| *n == name).for_each(|(_, o)| *o = true);
                 }
+                run.keep(&goal, run.maybe.clone()).await;
                 (note, Flow::Next)
             }
             Ok(Err(HandError::Halt(h))) => {
@@ -1713,6 +1851,54 @@ impl Engine {
             }
             Err(_) => ("That action crashed.".into(), Flow::Relook),
         }
+    }
+
+    /// Why this can't be done any more, if the screen isn't the one the model was shown. After an
+    /// action of its own, a new window is what it wanted.
+    async fn outdated(&self, run: &mut Run, point: Option<(i32, i32)>) -> Option<String> {
+        if run.actions != run.looked_at {
+            return None;
+        }
+        let was = run.view.win.as_ref().map_or(0, |w| w.hwnd);
+        let (before, area) = (run.thumb.clone().filter(|_| point.is_some() && !run.startled), run.view.area);
+        let (now, changed) = tokio::task::spawn_blocking(move || {
+            let now = working_window();
+            let there = point.zip(before).is_some_and(|((x, y), b)| capture::thumb(area).is_some_and(|t| t.changed_at(&b, area, x, y)));
+            (now, there)
+        })
+        .await
+        .ok()?;
+        run.startled = changed;
+        match now {
+            Some(w) if w.hwnd != was && !takes_over(&w) => {
+                Some(format!("Not done: \"{}\" came to the front after you were shown the screen, so this would have gone to the wrong window. Look at the new screen.", clip(&w.title, 60)))
+            }
+            _ if changed => Some("Not done: that part of the screen has changed since you were shown it. Look at it as it is now.".into()),
+            _ => None,
+        }
+    }
+
+    /// What's written where something is about to be pressed or dropped: the question around a
+    /// button that answers one, or else the names at that spot.
+    fn about(&self, button: Option<El>, at: Option<(i32, i32)>) -> String {
+        let Some(w) = working_window() else { return String::new() };
+        let Some(button) = button else {
+            let Some((x, y)) = at else { return String::new() };
+            let els = self.0.eyes.snap(roots_of(&w), win::display_of(w.hwnd), true).unwrap_or_default();
+            let here = self.0.eyes.at(x, y).filter(|e| !safety::nameless(Some(e)));
+            return els.iter().filter(|e| e.away == 0 && e.rect.contains(x, y) && !safety::nameless(Some(e))).chain(&here).map(|e| e.name.replace('\n', " ")).collect::<Vec<_>>().join("\n");
+        };
+        let els = self.0.eyes.snap(roots_of(&w), win::display_of(w.hwnd), true).unwrap_or_default();
+        question_by(&els, &button, &w)
+    }
+
+    /// The boxes in front of the user that have something in them.
+    fn filled_in(&self) -> Vec<(String, String)> {
+        let Some(w) = working_window() else { return Vec::new() };
+        let els = self.0.eyes.snap(roots_of(&w), win::display_of(w.hwnd), true).unwrap_or_default();
+        let page = els.iter().position(|e| e.kind == "Document").map_or(0, |i| i + 1);
+        let boxes = els[page..].iter().filter(|e| matches!(e.kind.as_str(), "Edit" | "ComboBox") && !e.name.is_empty() && !e.value.trim().is_empty());
+        boxes.map(|e| (e.name.clone(), e.value.clone())).collect()
     }
 
     /// Scrolls to a control that's further along the page, and waits until it stands still.
@@ -2052,7 +2238,7 @@ impl Engine {
         // An app can still be working through long text after the last key was sent.
         let patience = Duration::from_millis(300 + 3 * text.len() as u64);
         // No answer isn't a yes: a web page's own message can take the focus just when keys come in.
-        let by_name = field.filter(|f| matches!(f.kind.as_str(), "Edit" | "ComboBox") && !f.password && !f.name.is_empty() && text.len() <= 150).zip(here);
+        let by_name = field.filter(|f| matches!(f.kind.as_str(), "Edit" | "ComboBox") && !f.password && !safety::sensitive(&f.name) && !f.name.is_empty() && text.len() <= 150).zip(here);
         let (t0, mut silent) = (Instant::now(), 0);
         loop {
             self.0.gate.sleep(20, hands.epoch)?;
@@ -2157,7 +2343,7 @@ impl Engine {
     /// read it, or opens or ticks it and presses the button `then`. Every click goes through the
     /// same checks as one the model asked for by itself, and the first that's held back ends it.
     async fn one_by_one(&self, ids: &[u32], then: Option<&str>, read: bool, run: &mut Run) -> (String, Flow) {
-        let click = |name: Option<String>, e: Option<u32>| Action::Click { name, e, x: None, y: None, b: None };
+        let click = |name: Option<String>, e: Option<u32>| Action::Click { name, e, x: None, y: None, b: None, what: None };
         let named = |run: &Run, id: &u32| run.known.get(id).cloned().unwrap_or_default();
         let mut ids: Vec<u32> = ids.to_vec();
         let mut seen = std::collections::HashSet::new();
@@ -2199,6 +2385,10 @@ impl Engine {
             }
             if read {
                 run.turned = None;
+                // A click on "Broken link" that only opened it was taken for having dealt with it.
+                if let Some(last) = run.did.last_mut() {
+                    *last = format!("Open “{}” only to read it", clip(&name, 60));
+                }
                 self.glimpse(run, true).await;
                 run.seen.insert(name.clone());
             }
@@ -2218,12 +2408,14 @@ impl Engine {
         if read && ids.len() > 1 {
             self.back_to(&named(run, &ids[0]), &from, opener.as_deref(), run).await;
         }
+        let unread: Vec<&str> = run.items.iter().map(String::as_str).filter(|i| !run.seen.contains(*i) && !run.pressed.iter().any(|(_, p)| p == i)).take(30).collect();
+        let more = if read && ids.len() >= 3 && !unread.is_empty() { format!(" You haven't read {} yet, so read what the task needs of those first.", quoted(unread.into_iter())) } else { String::new() };
         let end = match (read, ids.len()) {
             (true, 3..) => "What they say is in the text you read earlier. If some of them need the same step, answer with two lines. First a think line that goes through every one by name with yes or no, like \"Tea: yes, Milk: no\". Then one line that does it for all the yes ones: {\"a\":\"each\",\"e\":[only the numbers of the yes ones],\"then\":\"the button to press\"}",
             (true, _) => "What they say is in the text you read earlier.",
             _ => "",
         };
-        (format!("{} {}. {end}", if read { "Read" } else { "Done with" }, quoted(did.iter().map(String::as_str))).trim().to_string(), Flow::Next)
+        (format!("{} {}. {end}", if read { "Read" } else { "Done with" }, quoted(did.iter().map(String::as_str))).trim().to_string() + &more, Flow::Next)
     }
 
     /// Gets back to the list that has `row` on it, if opening something left it.
@@ -2231,7 +2423,7 @@ impl Engine {
         if self.there(row).await {
             return;
         }
-        let click = |name: String| Action::Click { name: Some(name), e: None, x: None, y: None, b: None };
+        let click = |name: String| Action::Click { name: Some(name), e: None, x: None, y: None, b: None, what: None };
         if let Some(back) = self.way_back().await {
             run.going_back = true;
             let _ = Box::pin(self.perform(&click(back), run)).await;
@@ -3030,6 +3222,59 @@ fn on_sheet<'a>(field: Option<&'a El>, focus: Option<&'a El>, here: Option<&Win>
     (online || app && !in_box).then_some(None)
 }
 
+/// Search takes over from the Start menu by itself.
+fn takes_over(w: &Win) -> bool {
+    matches!(w.process.as_str(), "searchhost" | "searchapp" | "startmenuexperiencehost")
+}
+
+/// Waits until another window than this one has been in front for a moment. Windows that only
+/// flash by, and SkyShot's own, don't count.
+async fn overtaking(was: isize) {
+    let (mut other, mut times) = (0, 0);
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = tokio::task::spawn_blocking(|| working_window().filter(|w| !takes_over(w)).map_or(0, |w| w.hwnd)).await.unwrap_or(0);
+        times = if now != 0 && now != was && now == other { times + 1 } else { 0 };
+        other = now;
+        if times >= 3 {
+            return;
+        }
+    }
+}
+
+/// The text near a button that it's the answer to. On a page, what's far away belongs to
+/// something else.
+fn question_by(els: &[El], button: &El, w: &Win) -> String {
+    let (x, y) = button.rect.center();
+    let page = els.iter().any(|e| e.kind == "Document" && e.rect.contains(x, y) && e.rect.w > 700);
+    let near = |e: &&El| {
+        let (ex, ey) = e.rect.center();
+        e.away == 0 && matches!(e.kind.as_str(), "Text" | "Document" | "Edit") && (!page || (ex - x).abs() < 450 && (-60..400).contains(&(y - ey)))
+    };
+    let mut lines: Vec<String> = els.iter().filter(near).filter(|e| !(page && e.kind == "Document")).flat_map(|e| [&e.name, &e.value]).filter(|t| !t.is_empty()).map(|t| t.replace('\n', " ")).collect();
+    if !page {
+        lines.push(w.title.clone());
+        // A question can be cut in two: "Delete Report" and "This can't be undone."
+        let all = lines.join(" · ");
+        if all.chars().count() < 400 {
+            lines.push(all);
+        }
+    }
+    lines.join("\n")
+}
+
+/// What the user is asked, with where it is and what's filled in there.
+fn preview(q: &str, w: Option<&Win>, boxes: &[(String, String)]) -> String {
+    let mut s = q.to_string();
+    if let Some(w) = w.filter(|w| !w.title.is_empty()) {
+        s.push_str(&format!("\nIn {}", clip(&w.title, 60)));
+    }
+    for (name, v) in boxes.iter().filter(|(n, _)| !safety::sensitive(n)).take(5) {
+        s.push_str(&format!("\n{}: {}", clip(name, 30), clip(&v.replace('\n', " "), 80)));
+    }
+    s
+}
+
 /// The window being worked in, which is never SkyShot's own.
 fn working_window() -> Option<Win> {
     win::foreground().filter(|w| !win::is_own(w.hwnd)).or_else(win::last_external)
@@ -3305,6 +3550,25 @@ fn answered(answers: &[(String, String)]) -> String {
     let last = &answers[answers.len().saturating_sub(20)..];
     let all: Vec<String> = last.iter().map(|(name, v)| if name.is_empty() { format!("picked \"{}\"", clip(v, 60)) } else { format!("\"{}\": \"{}\"", clip(name, 50), clip(&v.replace('\n', " "), 80)) }).collect();
     format!(" You answered, in this order, also on earlier pages: {}. Compare each with what you read, word for word and number for number. If one is wrong, go back to its page and change it first.", all.join("; "))
+}
+
+/// Whether two forms were filled in alike, so that the second would be the same thing again. Two
+/// messages with their own text aren't.
+fn much_the_same(a: &[(String, String)], b: &[(String, String)]) -> bool {
+    let same = b.iter().filter(|x| a.contains(x)).count();
+    same > 0 && same * 2 >= a.len().min(b.len())
+}
+
+/// The part of a thought that says something is wrong. Models note a mistake and then send it anyway.
+fn admits(thought: &str) -> Option<String> {
+    const WRONG: &[&str] = &["wrong", "incorrect", "mismatch", "doesn't match", "does not match", "must fix", "need to fix", "needs fixing", "fix it", "must change", "need to change"];
+    const NOT: &[&str] = &["nothing", "not ", "no ", "none", "isn't", "never", "without", "n't "];
+    thought.split(['.', ';', '\n']).map(str::trim).find_map(|s| {
+        let low = s.to_lowercase();
+        let at = WRONG.iter().find_map(|w| low.find(w))?;
+        let near: String = low[..at].chars().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+        (!NOT.iter().any(|n| near.contains(n))).then(|| clip(s, 140).to_string())
+    })
 }
 
 /// Whether something that was held back may go ahead. A new look alone isn't a check: a reply that
@@ -3666,9 +3930,9 @@ enum Rows {
 /// Whether clicking this only opens something. Reading a list must never change it.
 fn opens_only(name: &str, kind: Option<&str>) -> bool {
     let kind = kind.is_none_or(|k| matches!(k, "Hyperlink" | "ListItem" | "Button" | "TabItem" | "TreeItem" | "DataItem"));
-    let probe = Action::Click { name: Some(name.into()), e: None, x: None, y: None, b: None };
+    let probe = Action::Click { name: Some(name.into()), e: None, x: None, y: None, b: None, what: None };
     let el = El { kind: "Button".into(), name: name.into(), ..Default::default() };
-    kind && !puts_away(name) && matches!(safety::check(&probe, Some(&el), None, ""), Verdict::Go)
+    kind && !puts_away(name) && matches!(safety::check(&probe, Some(&el), None, "", ""), Verdict::Go)
 }
 
 /// Whether the list of controls says enough to act on without a picture.
@@ -3839,10 +4103,11 @@ fn halt_flow(h: Halt) -> (String, Flow) {
 
 fn describe(a: &Action, el: Option<&El>) -> String {
     let asked = match a {
-        Action::Click { name, .. } | Action::Type { name, .. } => name.as_deref(),
+        Action::Click { name, what, .. } => name.as_deref().or(what.as_deref()),
+        Action::Type { name, .. } => name.as_deref(),
         _ => None,
     };
-    let named = |verb: &str| match el.filter(|e| !e.name.is_empty()) {
+    let named = |verb: &str| match el.filter(|e| !safety::nameless(Some(e))) {
         Some(e) => format!("{verb} “{}”", clip(&e.name, 40)),
         None => asked.map_or(verb.to_string(), |n| format!("{verb} “{}”", clip(n, 40))),
     };
@@ -3852,7 +4117,7 @@ fn describe(a: &Action, el: Option<&El>) -> String {
             Some("double") => "Double-click",
             _ => "Click",
         }),
-        Action::Type { .. } if el.is_some_and(|e| e.password) => "Type".into(),
+        Action::Type { .. } if el.is_some_and(|e| e.password || safety::sensitive(&e.name)) => "Type".into(),
         Action::Type { t, .. } => format!("Type “{}”", clip(t, 40)),
         Action::Key { k } => format!("Press {k}"),
         Action::Scroll { dir, .. } => format!("Scroll {}", dir.as_deref().unwrap_or("down")),
@@ -3883,7 +4148,7 @@ pub fn prompt(grid: bool, vision: bool) -> String {
     format!(
         r#"You are SkyShot. You operate the user's {system} with a real mouse and keyboard. Each turn you get {sees}. Reply ONLY with JSON actions, one per line. No prose. Each line runs the instant you finish writing it.
 
-{{"a":"click","e":12}}  click control 12. Or {{"a":"click","x":640,"y":300}} when it isn't listed ({coords}). Optional "b":"right" or "double"
+{{"a":"click","e":12}}  click control 12. Or {{"a":"click","x":640,"y":300}} when it isn't listed ({coords}), and then always with "what":"Send button", saying what you see there. Optional "b":"right" or "double"
 {{"a":"click","name":"Save"}}  a control by its exact visible name. It waits for one that only appears after an earlier line
 {{"a":"type","t":"text","e":12,"clear":true,"enter":true}}  e, clear and enter are optional; without e it types where the cursor is. "name" works here too, for a field that isn't listed yet. Write a backslash as two: "C:\\Users"
 {{"a":"key","k":"{shortcut}"}}  or one key: up, down, left, right, enter, space, escape
@@ -3970,6 +4235,28 @@ mod tests {
         for t in ["Open YouTube.", "Turn it on", "Log in", "Scroll down", "stop", "and", "", "Set the volume to 30"] {
             assert!(!unfinished(t), "{t}");
         }
+    }
+
+    #[test]
+    fn finds_the_question_a_button_answers() {
+        let el = |kind: &str, name: &str, x: i32, y: i32, w: i32, h: i32| El { kind: kind.into(), name: name.into(), rect: Rect { x, y, w, h }, ..Default::default() };
+        let ok = el("Button", "OK", 300, 300, 80, 30);
+        let w = Win { title: "Delete File".into(), ..Default::default() };
+        let q = question_by(&[el("Text", "Are you sure you want to delete Report?", 100, 200, 300, 20), ok.clone()], &ok, &w);
+        assert!(safety::asks_to_lose(q.lines().next().unwrap()), "{q}");
+        let q = question_by(&[el("Text", "This can't be undone.", 100, 200, 300, 20), ok.clone()], &ok, &w);
+        assert!(q.lines().any(safety::asks_to_lose), "{q}");
+        // On a page, only what stands around the button.
+        let page = [el("Document", "Shop", 0, 0, 1200, 2000), el("Text", "Delete my account?", 900, 1500, 200, 20), el("Text", "Keep reading", 300, 200, 200, 20), ok.clone()];
+        let q = question_by(&page, &ok, &w);
+        assert_eq!(q, "Keep reading");
+    }
+
+    #[test]
+    fn shows_what_a_yes_is_for() {
+        let boxes = [("To".to_string(), "Ana".to_string()), ("Card number".into(), "4242".into())];
+        let w = Win { title: "New message".into(), ..Default::default() };
+        assert_eq!(preview("Click “Send”?", Some(&w), &boxes), "Click “Send”?\nIn New message\nTo: Ana");
     }
 
     #[test]
@@ -4331,10 +4618,28 @@ mod tests {
     }
 
     #[test]
+    fn takes_its_own_doubts_seriously() {
+        let said = admits("Remote yes, 65k yes. Fields: skill React, notice 1 month — CV says 2 months, wrong. Fix notice before submitting.");
+        assert!(said.is_some_and(|s| s.contains("notice 1 month")));
+        assert!(admits("Every box matches. Nothing is wrong, so submit.").is_none());
+        assert!(admits("Name right, date right, none of it is incorrect.").is_none());
+        assert!(admits("The form is filled in as the CV says.").is_none());
+    }
+
+    #[test]
+    fn a_second_application_is_not_a_second_message() {
+        let f = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let first = f(&[("Name", "Lena"), ("Phone", "555"), ("", "1 month")]);
+        assert!(much_the_same(&first, &f(&[("Name", "Lena"), ("Phone", "555"), ("", "2 months")])));
+        assert!(!much_the_same(&f(&[("Message", "Hi Ana")]), &f(&[("Message", "Hi Ben")])));
+        assert!(!much_the_same(&[], &[]), "deleting several rows leaves nothing filled in");
+    }
+
+    #[test]
     fn keeps_the_answers_of_earlier_pages() {
         let el = |kind: &str, name: &str, password: bool| El { kind: kind.into(), name: name.into(), password, ..Default::default() };
         let typed = |t: &str| Action::Type { t: t.into(), name: None, e: None, enter: false, clear: false };
-        let click = Action::Click { name: None, e: None, x: None, y: None, b: None };
+        let click = Action::Click { name: None, e: None, x: None, y: None, b: None, what: None };
         let mut all = Vec::new();
         assert_eq!(answered(&all), "");
         note_answer(&mut all, &typed("Lena"), &el("Edit", "Full name", false));

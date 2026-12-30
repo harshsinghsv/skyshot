@@ -2,7 +2,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $f = New-Object System.Windows.Forms.Form
-$f.Text = 'SkyShot Test Target'; $f.Size = '620,420'; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+$f.Text = $(if ($env:TARGET_TITLE) { $env:TARGET_TITLE } else { 'SkyShot Test Target' }); $f.Size = '620,420'; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
 $l = New-Object System.Windows.Forms.Label; $l.Text = 'Name'; $l.Location = '20,20'; $f.Controls.Add($l)
 $t = New-Object System.Windows.Forms.TextBox; $t.Location = '20,50'; $t.Width = 540; $t.Multiline = $true; $t.Height = 120; $t.AccessibleName = 'Name'; $f.Controls.Add($t)
 $p = New-Object System.Windows.Forms.TextBox; $p.Location = '20,190'; $p.Width = 250; $p.UseSystemPasswordChar = $true; $p.AccessibleName = 'Secret'; $f.Controls.Add($p)

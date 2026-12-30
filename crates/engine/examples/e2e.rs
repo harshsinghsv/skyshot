@@ -28,6 +28,11 @@ fn id(screen: &str, needle: &str) -> u32 {
 /// What the scripted model says, as (delay before it in ms, text).
 fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
     let line = |ms, v: Value| (ms, format!("{v}\n"));
+    // After something that can't be taken back it's shown the screen once more. It has to answer
+    // that by reading, not by doing it again.
+    if user.contains("you said done before seeing") {
+        return vec![line(0, json!({"a":"done","say":"The status says so."}))];
+    }
     let name = id(user, "Edit \"Name\"");
     if user.contains("THE USER JUST SAID: write banana") {
         return vec![line(0, json!({"a":"type","e":name,"t":"banana","clear":true})), line(0, json!({"a":"done","say":"Changed it to banana."}))];
@@ -97,6 +102,19 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
         } else {
             vec![line(0, json!({"a":"done","say":"checked"}))]
         };
+    }
+    // Another window comes up before the answer does, or halfway through it.
+    if user.contains("write lost") {
+        if user.contains("Active window: \"SkyShot Other Window") {
+            return vec![line(0, json!({"a":"done","say":"Saw the other one."}))];
+        }
+        let late = user.contains("halfway");
+        return vec![line(if late { 0 } else { 2500 }, json!({"a":"think","t":"Writing it."})), line(if late { 2500 } else { 0 }, json!({"a":"type","t":"lost"})), line(0, json!({"a":"done","say":"wrongly claimed"}))];
+    }
+    // By its place alone, which has to be right on any monitor.
+    if user.contains("press the place") {
+        let at = user.lines().find(|l| l.contains("Button \"Greet\"")).and_then(|l| l.rsplit_once('@')?.1.split([',', ' ']).map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>()).unwrap_or(vec![0.0, 0.0]);
+        return vec![line(0, json!({"a":"click","x":at[0],"y":at[1],"what":"Greet button"})), line(0, json!({"a":"done","say":"Pressed."}))];
     }
     if user.contains("wipe it by name") {
         return vec![line(0, json!({"a":"click","name":"Delete"})), line(0, json!({"a":"done","say":"Wiped."}))];
@@ -176,14 +194,35 @@ fn test_window() -> Command {
     c
 }
 
-/// The test window, so that every way out can close it.
-static APP: Mutex<Option<Child>> = Mutex::new(None);
+/// The test windows, so that every way out can close them.
+static APP: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 fn quit(code: i32) -> ! {
-    if let Some(mut app) = APP.lock().take() {
+    for mut app in APP.lock().drain(..) {
         let _ = app.kill();
     }
     std::process::exit(code)
+}
+
+/// Makes one wide screen into two monitors, and puts the test window on the second.
+#[cfg(target_os = "linux")]
+fn two_monitors(target: isize, other: isize) -> Option<()> {
+    use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _};
+    use x11rb::{connection::Connection, wrapper::ConnectionExt as _};
+    let (c, n) = x11rb::connect(None).ok()?;
+    let s = &c.setup().roots[n];
+    let (root, half, h) = (s.root, s.width_in_pixels / 2, s.height_in_pixels);
+    let outputs = c.randr_get_screen_resources(root).ok()?.reply().ok()?.outputs;
+    for (name, x, outputs) in [("left", 0, outputs), ("right", half as i16, vec![])] {
+        let name = c.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom;
+        let m = MonitorInfo { name, primary: x == 0, automatic: false, x, y: 0, width: half, height: h, width_in_millimeters: 300, height_in_millimeters: 200, outputs };
+        c.randr_set_monitor(root, m).ok()?.check().ok()?;
+    }
+    for (w, x) in [(target, half as i32 + 200), (other, 100)] {
+        c.configure_window(w as u32, &ConfigureWindowAux::new().x(x).y(120)).ok()?;
+    }
+    c.sync().ok()
 }
 
 struct Bench {
@@ -258,18 +297,40 @@ async fn main() {
         println!("Can't run here: {e}");
         std::process::exit(2);
     }
-    *APP.lock() = Some(test_window().spawn().unwrap());
-    let mut target = 0;
+    APP.lock().push(test_window().env("TARGET_TITLE", "SkyShot Other Window").spawn().unwrap());
+    APP.lock().push(test_window().spawn().unwrap());
+    let (mut target, mut other) = (0, 0);
     for _ in 0..300 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if let Some(w) = win::list().into_iter().find(|w| w.title.starts_with("SkyShot Test Target")) {
-            target = w.hwnd;
+        for w in win::list() {
+            if w.title.starts_with("SkyShot Test Target") {
+                target = w.hwnd;
+            } else if w.title.starts_with("SkyShot Other Window") {
+                other = w.hwnd;
+            }
+        }
+        if target != 0 && other != 0 {
             break;
         }
     }
-    if target == 0 {
+    if target == 0 || other == 0 {
         println!("The test window didn't open.");
         quit(1);
+    }
+
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("TWO_MONITORS").is_some() {
+        if two_monitors(target, other).is_none() {
+            println!("Couldn't make two monitors.");
+            quit(1);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let (a, b) = (win::display_of(target), win::display_of(other));
+        println!("the test window is on {a:?}, the other one on {b:?}");
+        if a.x == 0 || a == b {
+            println!("The windows aren't on two monitors.");
+            quit(1);
+        }
     }
 
     let mut cfg = Config { provider: "custom".into(), ..Default::default() };
@@ -352,6 +413,24 @@ async fn main() {
     b.start("sign in by name").await;
     let (s, m) = b.finish().await;
     b.check("won't type into a password field by name", s == "failed" && m.contains("yourself"), format!("({s}: {m})"));
+
+    b.start("press the place").await;
+    let (s, m) = b.finish().await;
+    let st = b.control("Text", "Status").name;
+    b.check("clicks a place by its position", s == "done" && st.contains("Greet"), format!("({s}: {m}, {st:?})"));
+
+    // What was meant for one window must never land in another.
+    for goal in ["write lost at once", "write lost halfway"] {
+        let from = seen.lock().len();
+        b.start(goal).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        win::activate(other);
+        let (s, m) = b.finish().await;
+        let els = b.eyes.snap(vec![other], win::display_of(other), true).unwrap_or_default();
+        let there = els.into_iter().find(|e| e.kind == "Edit" && e.name.starts_with("Name")).map(|e| e.value).unwrap_or_default();
+        let here = b.control("Edit", "Name").value;
+        b.check(&format!("notices another window: {goal}"), s == "done" && m == "Saw the other one." && !there.contains("lost") && !here.contains("lost"), format!("({s}: {m}, {there:?}, {here:?}, {} requests)", seen.lock().len() - from));
+    }
 
     // Interrupting mid-keystroke redirects the same run.
     b.start("write a long essay").await;
