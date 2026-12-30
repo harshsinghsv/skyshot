@@ -149,7 +149,7 @@ jobs:
           cp apps/desktop/src-tauri/examples/cursor.exe.manifest target/debug/examples/
           target/debug/examples/cursor.exe
       - uses: actions/upload-artifact@v4
-        if: ${{ runner.os != 'Windows' }}
+        if: ${{ runner.os != 'Windows' && !cancelled() }}
         with:
           name: cursor-${{ runner.os }}
           path: cursor-*.png
