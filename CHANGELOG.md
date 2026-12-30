@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.3.0] - 2026-12-30
 
 - You can see it work: SkyShot's cursor flies out of the logo to each thing it clicks, and goes back when it's done or when you take the mouse.
 - The bar has more room, and its label stays visible while there is a message.
