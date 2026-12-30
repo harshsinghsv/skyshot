@@ -90,7 +90,7 @@ const TH: i32 = 100;
 impl Thumb {
     fn hide(&mut self, r: Rect, area: Rect) {
         let Some(r) = r.intersect(&area) else { return };
-        let cells = |from: i32, len: i32, n: i32, of: i32| from * n / of..=((from + len - 1) * n / of).min(n - 1);
+        let cells = |from: i32, len: i32, n: i32, of: i32| from * n / of..((from + len) * n + of - 1) / of;
         for y in cells(r.y - area.y, r.h, TH, area.h) {
             for x in cells(r.x - area.x, r.w, TW, area.w) {
                 self.0[(y * TW + x) as usize] = HIDDEN;
@@ -201,6 +201,10 @@ mod tests {
         with.hide(Rect { x: -20, y: -20, w: 30, h: 30 }, area);
         with.hide(Rect { x: 1700, y: 0, w: 9, h: 9 }, area);
         assert_eq!(with.0.iter().filter(|c| **c == HIDDEN).count(), 11);
+        // Up to the last row, also where there are more cells than pixels.
+        let mut close = blank.clone();
+        close.hide(Rect { x: 0, y: 44, w: 140, h: 44 }, Rect { x: 0, y: 0, w: 140, h: 85 });
+        assert!(close.0[((TH - 1) * TW) as usize..].iter().all(|c| *c == HIDDEN));
     }
 
     #[test]
