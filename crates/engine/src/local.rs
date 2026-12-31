@@ -1,178 +1,95 @@
 //! Turns speech into words on this computer, while the user is still talking. Nothing is sent
-//! anywhere. It uses sherpa-onnx (Apache-2.0), fetched together with its speech model only when
-//! the user asks for it, so SkyShot itself stays small.
+//! anywhere. It uses Telegram's TinyASR, see `crates/tinyasr`. Its models are fetched only when
+//! the user asks for one, so SkyShot itself stays small.
 
-use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
-use std::ptr::null;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
-use libloading::Library;
 use ring::digest;
+use serde::Serialize;
+use tinyasr::direct::{Live, Recognizer};
 
 /// What `Config::stt_provider` says for this computer.
 pub const ID: &str = "local";
 
-const RATE: i32 = 16_000;
-
-#[cfg(windows)]
-const LIB: &str = "sherpa-onnx-c-api.dll";
-#[cfg(target_os = "macos")]
-const LIB: &str = "libsherpa-onnx-c-api.dylib";
-#[cfg(target_os = "linux")]
-const LIB: &str = "libsherpa-onnx-c-api.so";
-
-type Str = *const c_char;
-
-/// `SherpaOnnxOnlineRecognizerConfig` of version 2.0.4, whose exact build is what gets fetched.
-#[repr(C)]
-struct Settings {
-    sample_rate: i32,
-    feature_dim: i32,
-    encoder: Str,
-    decoder: Str,
-    joiner: Str,
-    /// Paraformer (2) and Zipformer CTC (1), not used.
-    other_models: [Str; 3],
-    tokens: Str,
-    num_threads: i32,
-    provider: Str,
-    debug: i32,
-    model_type: Str,
-    modeling_unit: Str,
-    bpe_vocab: Str,
-    tokens_buf: Str,
-    tokens_buf_size: i32,
-    /// NeMo CTC, T-one and Kaldi, not used.
-    more_models: [Str; 3],
-    decoding_method: Str,
-    max_active_paths: i32,
-    enable_endpoint: i32,
-    rules: [f32; 3],
-    hotwords_file: Str,
-    hotwords_score: f32,
-    graph: Str,
-    max_active: i32,
-    rule_fsts: Str,
-    rule_fars: Str,
-    blank_penalty: f32,
-    hotwords_buf: Str,
-    hotwords_buf_size: i32,
-    replacer: [Str; 3],
-}
-
-#[repr(C)]
-struct Found {
-    text: Str,
-    // What follows isn't read.
-}
-
-macro_rules! api {
-    ($($name:ident: $symbol:literal = fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
-        struct Api {
-            $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
-            /// Last, so that it's unloaded after everything that points into it.
-            _lib: Library,
-        }
-        impl Api {
-            fn load(file: &Path) -> Result<Self> {
-                // SAFETY: the file's checksum was compared when it was fetched, and the signatures
-                // are those in its header.
-                unsafe {
-                    let lib = open(file)?;
-                    Ok(Self { $($name: *lib.get($symbol)?,)* _lib: lib })
-                }
-            }
-        }
-    };
-}
-
-api! {
-    create: b"SherpaOnnxCreateOnlineRecognizer\0" = fn(*const Settings) -> *const c_void;
-    destroy: b"SherpaOnnxDestroyOnlineRecognizer\0" = fn(*const c_void);
-    stream: b"SherpaOnnxCreateOnlineStream\0" = fn(*const c_void) -> *const c_void;
-    end: b"SherpaOnnxDestroyOnlineStream\0" = fn(*const c_void);
-    accept: b"SherpaOnnxOnlineStreamAcceptWaveform\0" = fn(*const c_void, i32, *const f32, i32);
-    ready: b"SherpaOnnxIsOnlineStreamReady\0" = fn(*const c_void, *const c_void) -> i32;
-    decode: b"SherpaOnnxDecodeOnlineStream\0" = fn(*const c_void, *const c_void);
-    result: b"SherpaOnnxGetOnlineStreamResult\0" = fn(*const c_void, *const c_void) -> *const Found;
-    drop_result: b"SherpaOnnxDestroyOnlineRecognizerResult\0" = fn(*const Found);
-}
-
-#[cfg(windows)]
-unsafe fn open(file: &Path) -> Result<Library> {
-    use libloading::os::windows::{Library as Win, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
-    // It brings its own onnxruntime.dll, and Windows has an older one of that name. This way
-    // needs the full path.
-    Ok(Win::load_with_flags(std::path::absolute(file)?, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)?.into())
-}
-
-#[cfg(unix)]
-unsafe fn open(file: &Path) -> Result<Library> {
-    use libloading::os::unix::{Library as Unix, RTLD_GLOBAL, RTLD_NOW};
-    // It needs the file beside it, and finds that one once it's loaded.
-    if let Some(runtime) = file.parent().and_then(|d| find(d, &|n| n.starts_with("libonnxruntime.") && !n.contains("providers"))) {
-        std::mem::forget(Unix::open(Some(runtime), RTLD_NOW | RTLD_GLOBAL));
-    }
-    Ok(Library::new(file)?)
-}
-
-fn find(dir: &Path, wanted: &impl Fn(&str) -> bool) -> Option<PathBuf> {
-    let all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
-    let here = all.iter().find(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(wanted));
-    here.cloned().or_else(|| all.iter().filter(|p| p.is_dir()).find_map(|d| find(d, wanted)))
-}
-
-/// One of the two files to fetch. The checksums are those of the release, so nothing else gets in.
-struct Part {
+/// One download, for the languages in it.
+struct Pack {
     name: &'static str,
-    from: &'static str,
     size: u64,
     sha256: &'static str,
+    /// The model's code for each, and what people call it.
+    langs: &'static [(&'static str, &'static str)],
 }
 
-const MODEL: Part = Part {
-    name: "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11",
-    from: "asr-models",
-    size: 475_273_363,
-    sha256: "a81909a1780d84cff16d73c15e13e67d9d81d8839faf14870d507d8499f7a61a",
-};
+const FROM: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models";
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-const ENGINE: Part = Part {
-    name: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib",
-    from: "v2.0.4",
-    size: 8_477_986,
-    sha256: "cb82aa455d4058ab68b64ba0db79f35aabc407c93b679608116555ea1b6a18ae",
-};
-#[cfg(all(windows, target_arch = "aarch64"))]
-const ENGINE: Part = Part {
-    name: "sherpa-onnx-v2.0.4-win-arm64-shared-MT-Release-no-tts-lib",
-    from: "v2.0.4",
-    size: 8_009_854,
-    sha256: "e8a8f3968e0dc932a952adb926025eaad4c750f1c92505ff34f0c87af3a92133",
-};
-#[cfg(target_os = "macos")]
-const ENGINE: Part = Part {
-    name: "sherpa-onnx-v2.0.4-osx-universal2-shared-no-tts-lib",
-    from: "v2.0.4",
-    size: 20_060_312,
-    sha256: "0f39ddf8f652b8753547c54e649190fdb406feb700e6c65df3ce0b19b30ebaa0",
-};
-#[cfg(target_os = "linux")]
-const ENGINE: Part = Part {
-    name: "sherpa-onnx-v2.0.4-linux-x64-shared-no-tts-lib",
-    from: "v2.0.4",
-    size: 10_496_079,
-    sha256: "dcf27991f0c4becbc631087df6bb7459ebd9a87cbf7d92d5fbd4c77a7ba61293",
-};
+const PACKS: &[Pack] = &[
+    Pack { name: "en-es-it-pt", size: 32_201_841, sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20", langs: &[("en", "English"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese")] },
+    Pack { name: "en-ru-uk", size: 33_400_935, sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", langs: &[("ru", "Russian"), ("uk", "Ukrainian")] },
+    Pack { name: "hi-mr-ur", size: 31_845_582, sha256: "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed", langs: &[("hi", "Hindi"), ("mr", "Marathi"), ("ur", "Urdu")] },
+    Pack { name: "fr-de", size: 32_274_593, sha256: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226", langs: &[("fr", "French"), ("de", "German")] },
+    Pack { name: "ar", size: 31_288_180, sha256: "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3", langs: &[("ar", "Arabic"), ("ar-EG", "Arabic (Egypt)"), ("ar-Levantine", "Arabic (Levant)"), ("ar-Gulf", "Arabic (Gulf)"), ("ar-IQ", "Arabic (Iraq)"), ("ar-MA", "Arabic (Morocco)"), ("ar-DZ", "Arabic (Algeria)"), ("ar-TN", "Arabic (Tunisia)"), ("ar-LY", "Arabic (Libya)"), ("ar-SD", "Arabic (Sudan)"), ("ar-YE", "Arabic (Yemen)"), ("ar-MR", "Arabic (Mauritania)")] },
+    Pack { name: "zh", size: 37_248_428, sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59", langs: &[("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)")] },
+    Pack { name: "yue", size: 39_728_127, sha256: "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e", langs: &[("yue", "Cantonese")] },
+    Pack { name: "ja", size: 38_764_152, sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7", langs: &[("ja", "Japanese")] },
+    Pack { name: "ko", size: 37_771_646, sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0", langs: &[("ko", "Korean")] },
+    Pack { name: "vi", size: 36_794_068, sha256: "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe", langs: &[("vi", "Vietnamese")] },
+    Pack { name: "id-ms", size: 31_307_736, sha256: "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac", langs: &[("id", "Indonesian"), ("ms", "Malay")] },
+    Pack { name: "th-lo", size: 36_804_870, sha256: "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8", langs: &[("th", "Thai"), ("lo", "Lao")] },
+    Pack { name: "my", size: 35_838_550, sha256: "d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce", langs: &[("my", "Burmese")] },
+    Pack { name: "en-km", size: 30_127_841, sha256: "3c967ecf85208ef859f8610084df306b844f01a82f072aeda1413f960774d590", langs: &[("km", "Khmer")] },
+    Pack { name: "bn", size: 35_834_382, sha256: "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791", langs: &[("bn", "Bengali")] },
+    Pack { name: "gu-bn-pa-si-or-as", size: 38_290_793, sha256: "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d", langs: &[("gu", "Gujarati"), ("pa", "Punjabi"), ("si", "Sinhala"), ("or", "Odia"), ("as", "Assamese")] },
+    Pack { name: "ta-te-kn-ml", size: 38_749_394, sha256: "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853", langs: &[("ta", "Tamil"), ("te", "Telugu"), ("kn", "Kannada"), ("ml", "Malayalam")] },
+    Pack { name: "nl-sv-no-da-is-af", size: 38_278_216, sha256: "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234", langs: &[("nl", "Dutch"), ("sv", "Swedish"), ("no-Bokmål", "Norwegian (Bokmål)"), ("no-Nynorsk", "Norwegian (Nynorsk)"), ("da", "Danish"), ("is", "Icelandic"), ("af", "Afrikaans")] },
+    Pack { name: "pl-cs-sk", size: 31_813_763, sha256: "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd", langs: &[("pl", "Polish"), ("cs", "Czech"), ("sk", "Slovak")] },
+    Pack { name: "bg-sr-hr-bs-sl-mk", size: 36_792_910, sha256: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189", langs: &[("bg", "Bulgarian"), ("sr", "Serbian (Cyrillic)"), ("sr_latn", "Serbian (Latin)"), ("hr", "Croatian"), ("bs", "Bosnian"), ("sl", "Slovenian"), ("mk", "Macedonian")] },
+    Pack { name: "hu-fi-et", size: 37_774_766, sha256: "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353", langs: &[("hu", "Hungarian"), ("fi", "Finnish"), ("et", "Estonian")] },
+    Pack { name: "lt-lv", size: 36_807_639, sha256: "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991", langs: &[("lt", "Lithuanian"), ("lv", "Latvian")] },
+    Pack { name: "ro-sq", size: 36_809_390, sha256: "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91", langs: &[("ro", "Romanian"), ("sq", "Albanian")] },
+    Pack { name: "el", size: 35_845_004, sha256: "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361", langs: &[("el", "Greek")] },
+    Pack { name: "tr-az", size: 31_313_496, sha256: "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78", langs: &[("tr", "Turkish"), ("az", "Azerbaijani")] },
+    Pack { name: "fa", size: 35_815_690, sha256: "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f", langs: &[("fa", "Persian")] },
+    Pack { name: "he", size: 37_799_563, sha256: "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365", langs: &[("he", "Hebrew")] },
+    Pack { name: "ka-hy", size: 36_813_389, sha256: "28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b", langs: &[("ka", "Georgian"), ("hy", "Armenian")] },
+    Pack { name: "ku", size: 36_787_158, sha256: "142e1985f19571e75761fecd7d40d27d67f6c21090e4245cdebbb28205b08ae8", langs: &[("ku-Kurmanji", "Kurdish (Kurmanji)"), ("ku-Sorani", "Kurdish (Sorani)")] },
+    Pack { name: "kk-ky", size: 37_766_858, sha256: "9af0bc3bb49824d7c5e02a9f81118b19d5d8984af75479a8ab18e8e0ccc7bd12", langs: &[("kk", "Kazakh"), ("ky", "Kyrgyz")] },
+    Pack { name: "uz", size: 34_192_838, sha256: "28593eb4d94907077162a508c3953913e25ee1ae7e1c49888812e86e4a955546", langs: &[("uz-Latn", "Uzbek (Latin)"), ("uz-Cyrl", "Uzbek (Cyrillic)")] },
+    Pack { name: "tt-ba", size: 37_754_681, sha256: "3417ec872ce7cd9fff0935534a01d788d05b66d5c3e1b6c84f2b46d020442052", langs: &[("tt", "Tatar"), ("ba", "Bashkir")] },
+    Pack { name: "tg", size: 36_742_394, sha256: "362f72d70df36b7c7dfeb78b440165d2c3035468dcb39eed0997aa371ebe2f69", langs: &[("tg", "Tajik")] },
+    Pack { name: "tk", size: 36_778_359, sha256: "17c8a03f92f6a80f3d20536fea81b685b8fe801f7b2226c767cf0f27fb27c967", langs: &[("tk", "Turkmen")] },
+    Pack { name: "mn", size: 36_715_471, sha256: "4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295", langs: &[("mn", "Mongolian")] },
+    Pack { name: "be", size: 36_771_925, sha256: "550c75a2e67f7d9a8f9a294a30d174ea3d4e6823035ce7905581f034c406f744", langs: &[("be", "Belarusian")] },
+    Pack { name: "am", size: 36_730_123, sha256: "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827", langs: &[("am", "Amharic")] },
+];
 
-/// How much there is to fetch, to show before anything is.
-pub const MEGABYTES: u64 = (MODEL.size + ENGINE.size) / 1_000_000;
+fn pack(lang: &str) -> Option<&'static Pack> {
+    PACKS.iter().find(|p| p.langs.iter().any(|(c, _)| *c == lang))
+}
+
+#[derive(Serialize)]
+pub struct Language {
+    code: &'static str,
+    name: &'static str,
+    /// The size of its download in MB.
+    size: u64,
+    /// It's on this computer already.
+    here: bool,
+}
+
+/// Every language there is, by name.
+pub fn languages() -> Vec<Language> {
+    let of = |p: &'static Pack| {
+        let here = file(p).is_file();
+        p.langs.iter().map(move |(code, name)| Language { code, name, size: p.size / 1_000_000, here })
+    };
+    let mut all: Vec<_> = PACKS.iter().flat_map(of).collect();
+    all.sort_by_key(|l| l.name);
+    all
+}
 
 fn dir() -> PathBuf {
     match std::env::var_os("SKYSHOT_CONFIG_DIR") {
@@ -181,13 +98,26 @@ fn dir() -> PathBuf {
     }
 }
 
-pub fn installed() -> bool {
-    dir().join(ENGINE.name).is_dir() && dir().join(MODEL.name).is_dir()
+fn file(p: &Pack) -> PathBuf {
+    dir().join(format!("{}.tzf", p.name))
+}
+
+pub fn installed(lang: &str) -> bool {
+    pack(lang).is_some_and(|p| file(p).is_file())
 }
 
 /// Opens what was fetched.
-pub fn load() -> Result<Arc<Model>> {
-    Model::load(&dir().join(ENGINE.name), &dir().join(MODEL.name))
+pub fn load(lang: &str) -> Result<Model> {
+    Model::load(&file(pack(lang).context("SkyShot doesn't know that language")?), lang)
+}
+
+/// Clears away the bigger speech model that SkyShot used up to 3.3.0.
+pub fn tidy() {
+    for f in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().starts_with("sherpa-onnx-") {
+            let _ = if f.path().is_dir() { std::fs::remove_dir_all(f.path()) } else { std::fs::remove_file(f.path()) };
+        }
+    }
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -198,22 +128,18 @@ pub fn cancel() {
     STOP.store(true, SeqCst);
 }
 
-/// Fetches the engine and its model, checks both and unpacks them. `progress` gets percents.
-pub async fn install(progress: impl Fn(u64) + Sync) -> Result<()> {
+/// Fetches a language, checks it and unpacks it. `progress` gets percents.
+pub async fn install(lang: &str, progress: impl Fn(u64) + Sync) -> Result<()> {
+    let p = pack(lang).context("SkyShot doesn't know that language")?;
     if BUSY.swap(true, SeqCst) {
-        bail!("It's already downloading.");
+        bail!("Another language is still downloading.");
     }
     STOP.store(false, SeqCst);
     let done = async {
         std::fs::create_dir_all(dir()).context("Couldn't make a folder for it")?;
-        let all = ENGINE.size + MODEL.size;
-        let mut before = 0;
-        for part in [&ENGINE, &MODEL] {
-            if !dir().join(part.name).is_dir() {
-                fetch(part, |n| progress((before + n) * 99 / all)).await?;
-                tokio::task::spawn_blocking(|| unpack(part)).await??;
-            }
-            before += part.size;
+        if !file(p).is_file() {
+            fetch(p, |n| progress(n * 99 / p.size)).await?;
+            tokio::task::spawn_blocking(|| unpack(&archive(p), &file(p))).await??;
         }
         progress(100);
         Ok(())
@@ -223,22 +149,23 @@ pub async fn install(progress: impl Fn(u64) + Sync) -> Result<()> {
     done
 }
 
-pub fn remove() -> Result<()> {
+/// Takes a language off this computer, with those that came in the same download.
+pub fn remove(lang: &str) -> Result<()> {
     if BUSY.load(SeqCst) {
-        bail!("It's still downloading.");
+        bail!("A language is still downloading.");
     }
-    match std::fs::remove_dir_all(dir()) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow!("Couldn't remove all of it. Turn voice off and try again. ({e})")),
+    match pack(lang).map(|p| std::fs::remove_file(file(p))) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow!("Couldn't remove it. Turn voice off and try again. ({e})")),
         _ => Ok(()),
     }
 }
 
-fn archive(p: &Part) -> PathBuf {
+fn archive(p: &Pack) -> PathBuf {
     dir().join(format!("{}.part", p.name))
 }
 
-async fn fetch(p: &Part, progress: impl Fn(u64) + Sync) -> Result<()> {
-    let url = format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/{}/{}.tar.bz2", p.from, p.name);
+async fn fetch(p: &Pack, progress: impl Fn(u64) + Sync) -> Result<()> {
+    let url = format!("{FROM}/{}.tzf.gz", p.name);
     let mut tries = 0;
     let mut had = u64::MAX;
     loop {
@@ -315,136 +242,65 @@ fn checksum(file: &Path) -> Result<String> {
 }
 
 /// Unpacks beside its place and then moves there, so a half unpacked one never counts.
-fn unpack(p: &Part) -> Result<()> {
-    let (at, tmp) = (dir().join(p.name), dir().join(format!("{}.new", p.name)));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let file = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(archive(p))?);
+fn unpack(from: &Path, to: &Path) -> Result<()> {
+    let tmp = to.with_extension("new");
     let full = "Couldn't unpack it. Is the disk full?";
-    tar::Archive::new(bzip2::read::BzDecoder::new(file)).unpack(&tmp).context(full)?;
-    std::fs::rename(&tmp, &at).context(full)?;
-    let _ = std::fs::remove_file(archive(p));
+    let mut out = std::fs::File::create(&tmp).context(full)?;
+    std::io::copy(&mut flate2::read::GzDecoder::new(std::fs::File::open(from)?), &mut out).context(full)?;
+    drop(out);
+    std::fs::rename(&tmp, to).context(full)?;
+    let _ = std::fs::remove_file(from);
     Ok(())
 }
 
-/// A loaded speech model. Loading takes a second or so; after that any number of sentences can
-/// be heard with it.
-pub struct Model {
-    it: *const c_void,
-    api: Api,
-}
-
-// SAFETY: sherpa-onnx lets different streams be used from different threads, and each `Ear` is
-// used by one at a time.
-unsafe impl Send for Model {}
-unsafe impl Sync for Model {}
+/// A loaded speech model. Any number of sentences can be heard with it.
+pub struct Model(Recognizer);
 
 impl Model {
-    /// `engine` and `model` are the folders that the two parts were unpacked in.
-    pub fn load(engine: &Path, model: &Path) -> Result<Arc<Self>> {
-        let api = Api::load(&find(engine, &|n| n == LIB).context("the speech engine is missing")?)?;
-        let part = |name: &str, end: &str| -> Result<CString> {
-            let p = find(model, &|n: &str| n.starts_with(name) && n.ends_with(end)).with_context(|| format!("the speech model has no {name}"))?;
-            Ok(CString::new(p.to_str().context("the folder's name can't be used")?)?)
-        };
-        let (encoder, decoder, joiner, tokens) = (part("encoder", ".onnx")?, part("decoder", ".onnx")?, part("joiner", ".onnx")?, part("tokens", ".txt")?);
-        // Speech is one stream, and more threads than this only wait for each other.
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4) as i32;
-        let none = null();
-        let s = Settings {
-            sample_rate: RATE,
-            feature_dim: 80,
-            encoder: encoder.as_ptr(),
-            decoder: decoder.as_ptr(),
-            joiner: joiner.as_ptr(),
-            other_models: [none; 3],
-            tokens: tokens.as_ptr(),
-            num_threads: threads,
-            provider: c"cpu".as_ptr(),
-            debug: 0,
-            model_type: none,
-            modeling_unit: none,
-            bpe_vocab: none,
-            tokens_buf: none,
-            tokens_buf_size: 0,
-            more_models: [none; 3],
-            decoding_method: c"greedy_search".as_ptr(),
-            max_active_paths: 4,
-            enable_endpoint: 0,
-            rules: [0.0; 3],
-            hotwords_file: none,
-            hotwords_score: 0.0,
-            graph: none,
-            max_active: 0,
-            rule_fsts: none,
-            rule_fars: none,
-            blank_penalty: 0.0,
-            hotwords_buf: none,
-            hotwords_buf_size: 0,
-            replacer: [none; 3],
-        };
-        // SAFETY: every string above outlives the call, which copies them.
-        let it = unsafe { (api.create)(&s) };
-        if it.is_null() {
-            bail!("the speech model couldn't be opened");
-        }
-        Ok(Arc::new(Self { it, api }))
+    pub fn load(file: &Path, lang: &str) -> Result<Self> {
+        // More threads than this only wait for each other.
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4);
+        Ok(Self(Recognizer::load(file, lang, threads).map_err(|e| anyhow!(e))?))
     }
 
-    pub fn ear(self: &Arc<Self>) -> Ear {
-        // SAFETY: `it` is a live recognizer.
-        Ear { it: unsafe { (self.api.stream)(self.it) }, model: self.clone() }
+    /// Names that are likely to come up, the likeliest first.
+    pub fn expect(&mut self, names: &[String]) {
+        self.0.expect(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
+    pub fn ear(&self) -> Ear<'_> {
+        // It misses a word that comes out of nowhere.
+        let mut e = Ear { of: &self.0, live: self.0.live(), all: Vec::new() };
+        e.hear(&QUIET);
+        e
     }
 }
 
-impl Drop for Model {
-    fn drop(&mut self) {
-        // SAFETY: made by `create`, and every `Ear` that used it is gone.
-        unsafe { (self.api.destroy)(self.it) }
-    }
-}
+const QUIET: [f32; 4800] = [0.0; 4800];
 
 /// Hears one sentence.
-pub struct Ear {
-    it: *const c_void,
-    model: Arc<Model>,
+pub struct Ear<'m> {
+    of: &'m Recognizer,
+    live: Live<'m>,
+    all: Vec<f32>,
 }
 
-// SAFETY: it's only ever used by the thread that owns it.
-unsafe impl Send for Ear {}
-
-impl Ear {
-    /// Takes the next bit of 16 kHz sound and works out as much as it can.
-    pub fn hear(&mut self, samples: &[f32]) {
-        let (api, m) = (&self.model.api, self.model.it);
-        // SAFETY: both are live, and the samples are copied.
-        unsafe {
-            (api.accept)(self.it, RATE, samples.as_ptr(), samples.len() as i32);
-            while (api.ready)(m, self.it) != 0 {
-                (api.decode)(m, self.it);
-            }
-        }
+impl Ear<'_> {
+    /// Takes the next bit of 16 kHz sound. True when it brought more words.
+    pub fn hear(&mut self, samples: &[f32]) -> bool {
+        self.all.extend_from_slice(samples);
+        self.live.hear(samples)
     }
 
-    /// The words so far.
+    /// The words so far, at a glance.
     pub fn words(&self) -> String {
-        let (api, m) = (&self.model.api, self.model.it);
-        // SAFETY: the result is ours until it's handed back, and its text ends in a zero.
-        unsafe {
-            let r = (api.result)(m, self.it);
-            if r.is_null() {
-                return String::new();
-            }
-            let t = if (*r).text.is_null() { String::new() } else { CStr::from_ptr((*r).text).to_string_lossy().trim().to_string() };
-            (api.drop_result)(r);
-            t
-        }
+        self.live.words()
     }
-}
 
-impl Drop for Ear {
-    fn drop(&mut self) {
-        // SAFETY: made by `stream`, and the model it belongs to is still there.
-        unsafe { (self.model.api.end)(self.it) }
+    /// The words so far, listened to once more from the start. That takes a few hundredths of a
+    /// second and gets more of them right.
+    pub fn sure(&self) -> String {
+        self.of.whole(&[&self.all[..], &QUIET].concat())
     }
 }
 
@@ -483,5 +339,33 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"abcdefghij");
         assert_eq!(server.await.unwrap(), ["bytes=0-", "bytes=5-", "bytes=2-"]);
         std::fs::remove_file(&to).unwrap();
+    }
+
+    #[test]
+    fn every_language_has_one_download() {
+        let mut codes: Vec<_> = PACKS.iter().flat_map(|p| p.langs).map(|(c, _)| *c).collect();
+        let n = codes.len();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!((codes.len(), n), (n, languages().len()));
+        assert!(PACKS.iter().all(|p| p.sha256.len() == 64 && (30_000_000..41_000_000).contains(&p.size)));
+        assert_eq!(pack("en").unwrap().name, "en-es-it-pt");
+    }
+
+    #[test]
+    fn unpacks_whole_or_not_at_all() {
+        use std::io::Write;
+        let at = std::env::temp_dir().join(format!("skyshot-unpack-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        let (from, to) = (at.join("x.part"), at.join("x.tzf"));
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&[7; 50_000]).unwrap();
+        let z = z.finish().unwrap();
+        std::fs::write(&from, &z[..z.len() / 2]).unwrap();
+        assert!(unpack(&from, &to).is_err() && !to.exists() && from.exists());
+        std::fs::write(&from, &z).unwrap();
+        unpack(&from, &to).unwrap();
+        assert!(std::fs::read(&to).unwrap() == [7; 50_000] && !from.exists());
+        std::fs::remove_dir_all(&at).unwrap();
     }
 }

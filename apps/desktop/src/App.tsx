@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, Fresh, Config, Outcome, RunState, Snapshot, VoicePhase } from "./api";
+import { Select } from "./Select";
+import { api, mine, Fresh, Config, Outcome, RunState, Snapshot, Speech, VoicePhase } from "./api";
 import { Icon } from "./icons";
 import { Logo, Mood } from "./Logo";
-import { Choice, Settings } from "./Settings";
+import { Choice, Settings, own } from "./Settings";
 
 interface Step { label: string; ok: boolean; ms: number }
 interface Task {
@@ -45,12 +46,16 @@ export default function App() {
   const [words, setWords] = useState("");
   const [toVoice, setToVoice] = useState(false);
   const [away, setAway] = useState(false);
+  /** The microphone was clicked, and nothing here can hear yet. */
+  const [offer, setOffer] = useState(false);
+  const [tongue, setTongue] = useState("");
   const prompt = useRef<HTMLTextAreaElement>(null);
   const mark = useRef<HTMLDivElement>(null);
   const speak = useRef(false);
 
   const fresh = useFresh();
   const refresh = useCallback(async () => setSnap(await api.snapshot()), []);
+  const speech = useSpeech(refresh, setToast);
   const save = useCallback(async (c: Config) => {
     setSnap((s) => s && { ...s, config: c });
     await api.saveConfig(c);
@@ -58,6 +63,7 @@ export default function App() {
 
   /** Shrinks back to the pill. `back` returns the keyboard to the app the user came from. */
   const fold = (back: boolean) => {
+    setOffer(false);
     setOpen(false);
     setPanel(null);
     setPicker(false);
@@ -70,6 +76,7 @@ export default function App() {
     api.steering(true, false);
   };
   const show = (tab: Tab, voice = false) => {
+    setOffer(false);
     setPicker(false);
     setToVoice(voice);
     setPanel(tab);
@@ -86,6 +93,7 @@ export default function App() {
             setTasks((l) => [...l.slice(-29), { id: e.id, goal: e.goal, plan: "", steps: [], status: "running", message: "", ms: 0, instant: false }]);
             setState("thinking");
             setAsk("");
+            setOffer(false);
             setOpen(false);
             setPanel(null);
             setPicker(false);
@@ -199,7 +207,7 @@ export default function App() {
     setSnap((s) => s && { ...s, unfinished: null });
     api.pickUp(yes);
   };
-  const mode = ask || cut ? "ask" : panel ? "panel" : open ? "card" : "pill";
+  const mode = ask || cut || offer ? "ask" : panel ? "panel" : open ? "card" : "pill";
 
   // Clicking elsewhere puts an unused card away.
   useEffect(() => {
@@ -210,11 +218,11 @@ export default function App() {
   }, [mode, draft]);
 
   useEffect(() => {
-    if (picker || (mode !== "card" && mode !== "panel")) return;
+    if (picker || (mode !== "card" && mode !== "panel" && !offer)) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && fold(true);
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [mode, picker]);
+  }, [mode, picker, offer]);
 
   useLayoutEffect(() => {
     const p = prompt.current;
@@ -235,6 +243,7 @@ export default function App() {
   const reply = mode === "panel" || mode === "ask" ? "" : speaking && mode === "pill" && words ? words : voice === "hearing" ? "" : toast
     || (mode === "card" ? ""
       : heard ? `“${heard}”`
+      : speech.news && voice === "off" && !running && !ended ? "Voice is ready. Press the wave button and talk."
       : running ? (state === "yielded" ? "You have the mouse. I'll wait." : "")
       : waiting && heard === "" ? "I didn't catch that. Try again."
       : ended ? task.message
@@ -255,8 +264,11 @@ export default function App() {
   const updating = fresh.percent !== null;
   const micOn = voice !== "off";
   const talk = () => {
-    // Without a speech service, a click on the microphone leads to where one is added.
-    if (!micOn && !snap.voice_by) return show("settings", true);
+    if (!micOn && !snap.voice_by) {
+      // They picked a service that isn't set up yet, or it's already on its way.
+      if (snap.config.stt_provider && snap.config.stt_provider !== "local" || speech.percent !== null) return show("settings", true);
+      return setOffer(true);
+    }
     if (!micOn && mode === "card" && !draft.trim()) fold(true);
     api.voice(!micOn);
   };
@@ -273,6 +285,7 @@ export default function App() {
   else if (running) label = STATE[state];
   else if (ended) label = OUTCOME[task.status as Outcome];
   else if (updating) label = `Updating ${fresh.percent}%`;
+  else if (speech.percent !== null) label = `Voice ${speech.percent}%`;
   else if (voice === "listening") label = "Listening";
   else if (voice === "waiting") label = "Say “SkyShot”";
   else if (!connected) label = "Connect";
@@ -291,13 +304,27 @@ export default function App() {
         </div>
       </div>
     );
-  } else if (mode === "ask") {
+  } else if (ask) {
     content = (
       <div className="ask-in" role="alertdialog" aria-label="Approval needed" data-tauri-drag-region>
         <p>{ask}{micOn && !snap.config.name_only && <small>Click, or say “SkyShot, yes”</small>}</p>
         <div>
           <button className="btn" onClick={() => api.approve(false)}>Don't</button>
           <button className="btn primary" onClick={() => api.approve(true)}>Allow</button>
+        </div>
+      </div>
+    );
+  } else if (offer) {
+    const lang = snap.languages.find((l) => l.code === tongue) ?? mine(snap.languages);
+    content = (
+      <div className="ask-in" role="dialog" aria-label="Set up voice" data-tauri-drag-region>
+        <p>Which language do you speak to SkyShot? It's a free download of {lang.size} MB, once.
+          <small>What you say stays on this computer. Or <button className="link" onClick={() => show("settings", true)}>use an online service</button> with a key.</small>
+        </p>
+        <Select label="Your language" value={lang.code} set={setTongue} options={snap.languages.map((l) => ({ id: l.code, name: l.name, hint: own(l.code) !== l.name ? own(l.code) : "" }))} />
+        <div>
+          <button className="btn" onClick={() => fold(true)}>Not now</button>
+          <button className="btn primary" onClick={() => { fold(true); speech.get(lang.code); }}>{lang.here ? "Use it" : "Download"}</button>
         </div>
       </div>
     );
@@ -308,7 +335,7 @@ export default function App() {
           <Choice value={panel!} set={setPanel} options={[["session", "Session"], ["settings", "Settings"]]} />
           <button className="icon" title="Close" onClick={() => fold(true)}><Icon name="close" /></button>
         </header>
-        {panel === "settings" ? <Settings snap={snap} save={save} refresh={refresh} toVoice={toVoice} fresh={fresh} />
+        {panel === "settings" ? <Settings snap={snap} save={save} refresh={refresh} toVoice={toVoice} fresh={fresh} speech={speech} />
           : <div className="feed"><History tasks={tasks} clear={() => { setTasks([]); api.forget(); }} /></div>}
       </div>
     );
@@ -333,7 +360,13 @@ export default function App() {
           {mic()}
           <button className="icon solid" title="Send" type="submit" disabled={!draft.trim()}><Icon name="send" /></button>
         </div>
-        {fresh.version && !running && !picker && (
+        {(speech.percent !== null || speech.error || speech.news && !micOn) && !updating && !running && !picker ? (
+          <div className="news" role="status">
+            <p className={speech.error ? "bad" : ""}>{speech.percent !== null ? "Getting voice ready" : speech.error || "Voice is ready"}</p>
+            {speech.percent !== null ? <time>{speech.percent}%</time> : <button type="button" className="btn" onClick={speech.error ? () => speech.get(speech.lang) : talk}>{speech.error ? "Try again" : "Talk"}</button>}
+            {speech.percent !== null && <i style={{ scale: `${speech.percent / 100} 1` }} />}
+          </div>
+        ) : fresh.version && !running && !picker && (
           <div className="news" role="status">
             <p className={fresh.error && !updating ? "bad" : ""}>{updating ? `Getting SkyShot ${fresh.version}` : fresh.error || `SkyShot ${fresh.version} is ready`}</p>
             {updating ? <time>{fresh.percent}%</time> : <button type="button" className="btn" onClick={fresh.install}>{fresh.error ? "Try again" : "Update"}</button>}
@@ -408,6 +441,34 @@ function useFresh(): Fresh {
     return () => { clearInterval(t); off.then((f) => f()); };
   }, [check]);
   return { version, percent, error, check, install };
+}
+
+/** Fetches speech for this computer. It goes on whatever is showing in the meantime. */
+function useSpeech(refresh: () => Promise<void>, tell: (problem: string) => void): Speech {
+  const [percent, setPercent] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [news, setNews] = useState(false);
+  const [lang, setLang] = useState("");
+  useEffect(() => {
+    const offs = [api.onSpeech(setPercent), api.onEngine((e) => { if (e.type === "voice" && e.phase !== "off") setNews(false); })];
+    return () => offs.forEach((o) => o.then((f) => f()));
+  }, []);
+  const run = useCallback(async (f: () => Promise<void>, got: boolean) => {
+    setError("");
+    setNews(false);
+    try {
+      await f();
+      setNews(got);
+    } catch (e) {
+      setError(String(e));
+      if (got) tell(String(e));
+    }
+    setPercent(null);
+    await refresh();
+  }, [refresh, tell]);
+  const get = useCallback((l: string) => { setLang(l); setPercent(0); return run(() => api.speechGet(l), true); }, [run]);
+  const remove = useCallback((l: string) => run(() => api.speechRemove(l), false), [run]);
+  return { percent, error, news, lang, get, remove };
 }
 
 /**

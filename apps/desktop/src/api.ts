@@ -14,6 +14,8 @@ export interface Config {
   name_only: boolean;
   stt_provider: string;
   stt_model: string;
+  /** The language to listen for when speech is worked out on this computer. */
+  speech_lang: string;
   theme: "system" | "dark" | "light";
 }
 
@@ -43,10 +45,8 @@ export interface Snapshot {
   voice_by: string;
   /** Whose ChatGPT plan is in use. */
   account: string;
-  /** Speech is worked out on this computer, once it's downloaded. */
-  speech_here: boolean;
-  /** How big a download that is, in MB. */
-  speech_size: number;
+  /** The languages that can be understood on this computer, once fetched. By name. */
+  languages: Language[];
   /** A task that was cut off when SkyShot closed. */
   unfinished: string | null;
 }
@@ -79,6 +79,39 @@ export interface Fresh {
   install: () => Promise<void>;
 }
 
+export interface Language {
+  code: string;
+  name: string;
+  /** Its download in MB. */
+  size: number;
+  /** On this computer already. */
+  here: boolean;
+}
+
+/** The language on that list which this computer is set to, or English. */
+export function mine(all: Language[]): Language {
+  const same: Record<string, string> = { "zh-cn": "zh-Hans", "zh-sg": "zh-Hans", zh: "zh-Hans", "zh-tw": "zh-Hant", "zh-hk": "yue", nb: "no-Bokmål", nn: "no-Nynorsk", no: "no-Bokmål", uz: "uz-Latn" };
+  for (const l of navigator.languages) {
+    const [full, short] = [l.toLowerCase(), l.split("-")[0].toLowerCase()];
+    const hit = [full, short].map((c) => all.find((x) => x.code.toLowerCase() === (same[c] ?? c).toLowerCase())).find(Boolean);
+    if (hit) return hit;
+  }
+  return all.find((x) => x.code === "en")!;
+}
+
+/** Speech for this computer. `percent` is null unless it is being fetched. */
+export interface Speech {
+  percent: number | null;
+  error: string;
+  /** It came in just now, and hasn't been used yet. */
+  news: boolean;
+  /** The language asked for last. */
+  lang: string;
+  /** Switches to a language, and fetches it first if need be. */
+  get: (lang: string) => Promise<void>;
+  remove: (lang: string) => Promise<void>;
+}
+
 export const api = {
   snapshot: () => invoke<Snapshot>("snapshot"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
@@ -98,9 +131,9 @@ export const api = {
   fit: (width: number, height: number) => invoke<boolean>("fit", { width, height }),
   hide: () => invoke<void>("hide"),
   keyPage: (provider: string) => invoke<void>("key_page", { provider }),
-  speechGet: () => invoke<void>("speech_get"),
+  speechGet: (lang: string) => invoke<void>("speech_get", { lang }),
   speechCancel: () => invoke<void>("speech_cancel"),
-  speechRemove: () => invoke<void>("speech_remove"),
+  speechRemove: (lang: string) => invoke<void>("speech_remove", { lang }),
   onSpeech: (f: (percent: number) => void) => listen<number>("speech", (e) => f(e.payload)),
   updateCheck: () => invoke<string | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),

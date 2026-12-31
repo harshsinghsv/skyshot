@@ -52,10 +52,8 @@ struct Snapshot {
     voice_by: String,
     /// Whose ChatGPT plan is in use.
     account: String,
-    /// Speech can be worked out on this computer.
-    speech_here: bool,
-    /// How big a download that is, in MB.
-    speech_size: u64,
+    /// The languages that can be understood on this computer, once fetched.
+    languages: Vec<local::Language>,
     /// A task that was cut off when SkyShot closed.
     unfinished: Option<String>,
 }
@@ -159,8 +157,7 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
         version: app.package_info().version.to_string(),
         running: engine.running(),
         voice: engine.voice_on(),
-        speech_here: local::installed(),
-        speech_size: local::MEGABYTES,
+        languages: local::languages(),
         voice_by: if c.hears_here() { local::ID.into() } else { c.speech().ok().and_then(|l| l.into_iter().next()).map(|m| m.provider).unwrap_or_default() },
         account: chatgpt::account(),
         unfinished: engine.unfinished(),
@@ -171,7 +168,7 @@ fn snapshot(app: AppHandle, engine: State<Engine>) -> Snapshot {
 #[tauri::command]
 fn save_config(engine: State<Engine>, config: Config) -> Res<()> {
     config.save().map_err(|e| e.to_string())?;
-    let listener = |c: &Config| (c.hears_here(), c.stt_provider.clone());
+    let listener = |c: &Config| (c.hears_here(), c.stt_provider.clone(), c.speech_lang.clone());
     let changed = listener(&engine.config()) != listener(&config);
     engine.set_config(config);
     if changed {
@@ -298,11 +295,11 @@ fn hide(app: AppHandle) {
     }
 }
 
-/// Downloads what it takes to understand speech on this computer.
+/// Switches to understanding `lang` on this computer, and downloads it first if need be.
 #[tauri::command]
-async fn speech_get(app: AppHandle, engine: State<'_, Engine>) -> Res<()> {
+async fn speech_get(app: AppHandle, engine: State<'_, Engine>, lang: String) -> Res<()> {
     let shown = std::sync::atomic::AtomicU64::new(u64::MAX);
-    local::install(|percent| {
+    local::install(&lang, |percent| {
         if shown.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
             let _ = app.emit("speech", percent);
         }
@@ -310,7 +307,7 @@ async fn speech_get(app: AppHandle, engine: State<'_, Engine>) -> Res<()> {
     .await
     .map_err(|e| e.to_string())?;
     // They asked for it, so it takes over from the service picked before.
-    listen_with(&engine, local::ID)?;
+    listen_with(&engine, local::ID, Some(lang))?;
     restart_voice(&engine);
     Ok(())
 }
@@ -321,20 +318,20 @@ fn speech_cancel() {
 }
 
 #[tauri::command]
-async fn speech_remove(engine: State<'_, Engine>) -> Res<()> {
+async fn speech_remove(engine: State<'_, Engine>, lang: String) -> Res<()> {
     let on = engine.voice_on();
     engine.set_voice(false);
     // Its files are in use until the listening thread has let go of them.
-    let mut done = local::remove();
+    let mut done = local::remove(&lang);
     for _ in 0..20 {
         if done.is_ok() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        done = local::remove();
+        done = local::remove(&lang);
     }
-    if done.is_ok() && engine.config().stt_provider == local::ID {
-        listen_with(&engine, "")?;
+    if done.is_ok() && engine.config().stt_provider == local::ID && !local::installed(&engine.config().speech_lang) {
+        listen_with(&engine, "", None)?;
     }
     if on && (engine.config().hears_here() || engine.config().speech().is_ok()) {
         engine.set_voice(true);
@@ -342,8 +339,9 @@ async fn speech_remove(engine: State<'_, Engine>) -> Res<()> {
     done.map_err(|e| e.to_string())
 }
 
-fn listen_with(engine: &Engine, id: &str) -> Res<()> {
-    let c = Config { stt_provider: id.into(), stt_model: String::new(), ..engine.config() };
+fn listen_with(engine: &Engine, id: &str, lang: Option<String>) -> Res<()> {
+    let c = engine.config();
+    let c = Config { stt_provider: id.into(), stt_model: String::new(), speech_lang: lang.unwrap_or(c.speech_lang.clone()), ..c };
     c.save().map_err(|e| e.to_string())?;
     engine.set_config(c);
     Ok(())
@@ -452,6 +450,7 @@ fn main() {
         .setup(|app| {
             let h = app.handle().clone();
             let rt = tauri::async_runtime::handle().inner().clone();
+            std::thread::spawn(local::tidy);
             let bar = app.handle().clone();
             win::set_mover(move |y| {
                 let Some(w) = window(&bar) else { return };

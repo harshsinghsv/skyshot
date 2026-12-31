@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, Config, Fresh, Preset, Snapshot } from "./api";
+import { Select } from "./Select";
+import { api, mine, Config, Fresh, Preset, Snapshot, Speech } from "./api";
 import { Icon } from "./icons";
 
 function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: string; hint: string }) {
@@ -184,40 +185,61 @@ function VoiceKey({ options, refresh }: { options: Preset[]; refresh: () => Prom
   );
 }
 
-/** Speech worked out on this computer: a download, and then nothing that's said leaves it. */
-function SpeechHere({ snap, refresh }: { snap: Snapshot; refresh: () => Promise<void> }) {
-  const [percent, setPercent] = useState<number | null>(null);
-  const [note, setNote] = useState("");
-  useEffect(() => {
-    const off = api.onSpeech(setPercent);
-    return () => { off.then((f) => f()); };
-  }, []);
-  const run = async (f: () => Promise<void>) => {
-    setNote("");
-    try {
-      await f();
-    } catch (e) {
-      setNote(String(e));
-    }
-    setPercent(null);
-    await refresh();
-  };
+/** Speech worked out on this computer: a download for each language, and then nothing that's said leaves it. */
+function SpeechHere({ snap, speech }: { snap: Snapshot; speech: Speech }) {
+  const { percent, error } = speech;
+  const all = snap.languages;
+  const now = all.find((l) => l.code === snap.config.speech_lang);
+  const some = all.some((l) => l.here);
+  const [tab, setTab] = useState<"here" | "all">(some ? "here" : "all");
+  const [q, setQ] = useState("");
   const busy = percent !== null;
+  const getting = busy && all.find((l) => l.code === speech.lang);
+  const words = q.trim().toLowerCase();
+  // Typing looks through all of them, whichever tab is open.
+  const near = [now?.here ? now.code : "", mine(all).code, "en"];
+  const rank = (code: string) => (near.indexOf(code) + 1 || 9);
+  const shown = all.filter((l) => (words ? l.name.toLowerCase().includes(words) || own(l.code).toLowerCase().includes(words) : tab === "all" || !some || l.here)).sort((x, y) => rank(x.code) - rank(y.code));
   return (
-    <div className="row">
-      <span className="row-text">
-        <span>Speech on this computer</span>
-        <small role="status">
-          {note || (busy ? (percent < 99 ? `Downloading, ${percent}%` : "Unpacking")
-            : snap.speech_here ? "Your voice stays here, and SkyShot starts while you're still talking"
-            : `Optional. Quick, free and private, but an online service gets names right more often. A ${snap.speech_size} MB download`)}
-        </small>
-      </span>
-      {busy ? <button className="btn" onClick={() => api.speechCancel()}>Stop</button>
-        : snap.speech_here ? <button className="btn quiet" onClick={() => run(api.speechRemove)}>Remove</button>
-        : <button className="btn" onClick={() => { setPercent(0); run(api.speechGet); }}>Download</button>}
+    <div className="provider-body speech">
+      <div className="row">
+        <span className="row-text">
+          <span>Speech on this computer</span>
+          <small role="status" className={error ? "bad" : ""}>
+            {error || (getting ? `Getting ${getting.name}, ${percent}%`
+              : snap.voice_by === "local" && now ? `Listening for ${now.name}. What you say stays here`
+              : "Free and private, without a key. Pick your language")}
+          </small>
+        </span>
+        {busy ? <button className="btn" onClick={() => api.speechCancel()}>Stop</button>
+          : now?.here && <button className="btn quiet" onClick={() => speech.remove(now.code)}>Remove</button>}
+      </div>
+      {some && <Choice value={words ? "all" : tab} set={(t) => { setTab(t); setQ(""); }} options={[["here", "On this computer"], ["all", "All languages"]]} />}
+      <input aria-label="Find a language" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a language" spellCheck={false} />
+      <div className="menu-list">
+        {shown.map((l) => {
+          const on = snap.voice_by === "local" && l === now;
+          return (
+            <button type="button" key={l.code} className={on ? "on" : ""} aria-pressed={on} disabled={busy} onClick={() => !on && speech.get(l.code)}>
+              <span>{l.name}{own(l.code) !== l.name && <small>{own(l.code)}</small>}</span>
+              {on ? <Icon name="check" size={15} /> : <span className="tag">{l === getting ? `${percent}%` : l.here ? "Use" : `${l.size} MB`}</span>}
+            </button>
+          );
+        })}
+        {!shown.length && <p className="note">No language by that name</p>}
+      </div>
     </div>
   );
+}
+
+/** What its speakers call a language. */
+export function own(code: string) {
+  const c = code.replace("sr_latn", "sr-Latn").replace(/^no-Bok.*/, "nb").replace("no-Nynorsk", "nn").replace("ku-Sorani", "ckb").replace(/^(ar|ku)-.{3,}/, "$1");
+  try {
+    return new Intl.DisplayNames([c], { type: "language", fallback: "none" }).of(c) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function About({ version, fresh }: { version: string; fresh: Fresh }) {
@@ -248,12 +270,13 @@ function About({ version, fresh }: { version: string; fresh: Fresh }) {
   );
 }
 
-export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boolean; fresh: Fresh; snap: Snapshot; save: (c: Config) => Promise<void>; refresh: () => Promise<void> }) {
+export function Settings({ snap, save, refresh, toVoice, fresh, speech }: { toVoice: boolean; fresh: Fresh; speech: Speech; snap: Snapshot; save: (c: Config) => Promise<void>; refresh: () => Promise<void> }) {
   const c = snap.config;
   const set = (patch: Partial<Config>) => save({ ...c, ...patch }).then(refresh);
   const [stt, setStt] = useState(c.stt_model);
   useEffect(() => setStt(c.stt_model), [c.stt_model]);
   const here = snap.voice_by === "local";
+  const heard = snap.languages.some((l) => l.here && l.code === c.speech_lang);
   const speakers = snap.presets.filter((p) => p.stt || p.local);
   const name = (id: string) => snap.presets.find((p) => p.id === id)?.name ?? "";
   const picked = snap.presets.find((p) => p.id === c.stt_provider);
@@ -297,31 +320,29 @@ export function Settings({ snap, save, refresh, toVoice, fresh }: { toVoice: boo
         <div className="card">
           <div className="row">
             <span className="row-text">
-              <span>{snap.voice_by ? "Voice is ready" : "Voice needs a speech key"}</span>
+              <span>{snap.voice_by ? "Voice is ready" : "Voice isn't set up yet"}</span>
               <small>
                 {here ? "This computer understands you by itself. No speech key needed."
                   : snap.voice_by && snap.voice_by === c.provider ? `${name(snap.voice_by)} hears you and does the work, with one key.`
                   : snap.voice_by ? `${name(snap.voice_by)} only turns your speech into text.${brain && ` ${brain} still does the work.`}`
                   : picked ? `Add your ${picked.name} ${picked.stt ? "key" : "address under Models"} to use it for voice.`
-                  : brain ? `SkyShot can't use ${brain} to hear you. Add a key from one of these for speech only. ${brain} still does the work.`
-                  : "Add a key from one of these. It turns your speech into text."}
+                  : brain ? `${brain} can't hear you here. Pick a language to download, or add a key for speech only. ${brain} still does the work.`
+                  : "Pick a language to download, or add a key from one of these."}
               </small>
             </span>
           </div>
-          <SpeechHere snap={snap} refresh={refresh} />
+          <SpeechHere snap={snap} speech={speech} />
           {!snap.voice_by && needs.length > 0 && <VoiceKey key={c.stt_provider} options={needs} refresh={refresh} />}
           <div className="row">
             <span className="row-text">
               <span>Who listens</span>
-              <small>{snap.speech_here ? "Automatic uses this computer" : "Automatic uses any key you've added that can"}</small>
+              <small>{heard ? "Automatic uses this computer" : "Automatic uses any key you've added that can"}</small>
             </span>
-            <select aria-label="Speech recognition provider" value={c.stt_provider} onChange={(e) => set({ stt_provider: e.target.value, stt_model: "" })}>
-              <option value="">Automatic</option>
-              {(snap.speech_here || c.stt_provider === "local") && <option value="local">This computer</option>}
-              {speakers.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
+            <Select label="Who listens" value={c.stt_provider} set={(stt_provider) => set({ stt_provider, stt_model: "" })} options={[
+              { id: "", name: "Automatic" },
+              ...(heard || c.stt_provider === "local" ? [{ id: "local", name: "This computer" }] : []),
+              ...speakers,
+            ]} />
           </div>
           {c.stt_provider && c.stt_provider !== "local" && snap.voice_by && (
             <div className="row">
