@@ -13,6 +13,10 @@ foreach ($n in 'Greet', 'Delete', 'Nothing') {
   $b.Add_Click({ if ($this.Text -ne 'Nothing') { $s.Text = "Status: $($this.Text) $($t.Text)"; $f.Text = "SkyShot Test Target - $($this.Text)" } })
   $f.Controls.Add($b); $i++
 }
+# "Nothing" gets another name a moment later, which can be read but not seen.
+$q = New-Object System.Windows.Forms.Timer; $q.Interval = 400
+$q.Add_Tick({ $q.Stop(); $b.AccessibleName = 'Late sign' })
+$b.Add_Click({ $q.Start() })
 # "More" brings up a field and a button a moment later, like a dialog that takes time to open.
 $c = New-Object System.Windows.Forms.TextBox; $c.Location = '20,340'; $c.Width = 250; $c.AccessibleName = 'City'
 $v = New-Object System.Windows.Forms.Button; $v.Text = 'Save'; $v.Size = '120,30'; $v.Location = '300,335'

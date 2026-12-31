@@ -869,7 +869,7 @@ impl Engine {
                         break 'reply;
                     }
                     // It may have given up on a screen that was still opening.
-                    if matches!(a, Action::Fail { .. }) && !touched && run.actions > 0 && !second_look && self.settled_differently(run, &before).await {
+                    if matches!(a, Action::Fail { .. }) && !touched && run.actions > 0 && !second_look && (self.settled_differently(run, &before).await || self.news(run).await) {
                         second_look = true;
                         notes.push("Not given up yet: the screen has changed since you saw it. Look again.".into());
                         break 'reply;
@@ -1185,6 +1185,19 @@ impl Engine {
         })
         .await
         .unwrap_or(true)
+    }
+
+    /// True when the window lists something it didn't when the model saw it. The picture and the
+    /// list are read together, and an app that is still opening may draw before it lists.
+    async fn news(&self, run: &Run) -> bool {
+        let me = self.clone();
+        let now = tokio::task::spawn_blocking(move || {
+            let w = working_window().filter(|w| !w.elevated)?;
+            let mut els = me.0.eyes.snap(roots_of(&w), win::display_of(w.hwnd), true)?;
+            dates::merge(&mut els);
+            Some(els)
+        });
+        now.await.ok().flatten().is_some_and(|now| lists_more(&run.view.els, &now))
     }
 
     async fn look(&self, vision: bool, run: &mut Run, picture: bool) -> (String, Option<String>, Option<Thumb>) {
@@ -3581,6 +3594,12 @@ fn headline(run: &Run) -> String {
     lines.join(", ")
 }
 
+/// Whether `now` has something that `before` hadn't.
+fn lists_more(before: &[El], now: &[El]) -> bool {
+    // The browser shows how much memory a tab uses.
+    now.iter().any(|n| n.kind != "TabItem" && !before.iter().any(|b| (&b.kind, &b.name, &b.value) == (&n.kind, &n.name, &n.value)))
+}
+
 /// The controls and text on screen, as one number.
 fn fingerprint(v: &View) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -4223,6 +4242,20 @@ mod tests {
         t.at = Some(Instant::now() - RIGHT_AFTER);
         t.starts();
         assert_eq!(t.follow("Search for jazz"), None);
+    }
+
+    #[test]
+    fn notices_what_came_up_late() {
+        let el = |kind: &str, name: &str, value: &str| El { kind: kind.into(), name: name.into(), value: value.into(), ..Default::default() };
+        let seen = [el("Button", "More", ""), el("Edit", "Name", ""), el("TabItem", "Shop, 80 MB", "")];
+        let mut now = seen.to_vec();
+        assert!(!lists_more(&seen, &now));
+        now[2].name = "Shop, 95 MB".into();
+        now.swap(0, 1);
+        assert!(!lists_more(&seen, &now[..2]) && !lists_more(&seen, &now), "nothing new to act on");
+        now[0].value = "Ada".into();
+        assert!(lists_more(&seen, &now));
+        assert!(lists_more(&seen[..1], &seen) && !lists_more(&seen, &[]));
     }
 
     #[test]

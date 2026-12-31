@@ -40,6 +40,8 @@ for label in ("Greet", "Delete", "Nothing"):
     b = Gtk.Button(label=label)
     b.connect("clicked", pressed)
     row.pack_start(b, False, False, 0)
+# "Nothing" gets another name a moment later, which can be read but not seen.
+b.connect("clicked", lambda b: GLib.timeout_add(400, lambda: b.get_accessible().set_name("Late sign") and False))
 
 # "More" brings up a field and a button a moment later, like a dialog that takes time to open.
 later = Gtk.Box(spacing=20)

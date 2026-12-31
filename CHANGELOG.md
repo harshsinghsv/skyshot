@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- SkyShot reads the list of buttons once more before it says something isn't there, in case the window was still opening.
+
 ## [3.4.0] - 2026-12-31
 
 - Voice without a key, also with a ChatGPT sign-in: click the microphone, pick your language, and SkyShot can hear you once it's in. That's about 35 MB, where it used to be 483 MB, and it goes on while you do other things.

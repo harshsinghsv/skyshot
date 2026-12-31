@@ -53,6 +53,9 @@ class Presser: NSObject {
         if b.title != "Nothing" {
             status.stringValue = "Status: \(b.title) \(name.stringValue)"
             window.title = "SkyShot Test Target - \(b.title)"
+        } else {
+            // It gets another name a moment later, which can be read but not seen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { b.setAccessibilityLabel("Late sign") }
         }
     }
 }

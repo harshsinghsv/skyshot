@@ -96,6 +96,14 @@ fn script(user: &str, turns: usize) -> Vec<(u64, String)> {
             _ => vec![line(0, json!({"a":"done","say":"Found it."}))],
         };
     }
+    // The same with something that never shows in the picture, only in the list.
+    if user.contains("find the sign") {
+        return match turns {
+            0 => vec![line(0, json!({"a":"click","e":id(user, "Button \"Nothing\"")}))],
+            _ if id(user, "Button \"Late sign\"") == 999 => vec![line(0, json!({"a":"fail","say":"No sign here."}))],
+            _ => vec![line(0, json!({"a":"done","say":"Found it."}))],
+        };
+    }
     if user.contains("press the missing one") {
         return if turns < 2 {
             vec![line(0, json!({"a":"click","name":"Nowhere"})), line(0, json!({"a":"done","say":"wrongly claimed"}))]
@@ -384,6 +392,9 @@ pub async fn run(watch: impl Fn(&Event) + Send + Sync + 'static, before: impl Fn
     b.start("find the city").await;
     let (st, m) = b.finish().await;
     b.check("looks again before giving up", m == "Found it.", format!("({st}: {m})"));
+    b.start("find the sign").await;
+    let (st, m) = b.finish().await;
+    b.check("reads the list again before giving up", m == "Found it.", format!("({st}: {m})"));
 
     // Every reply costs a second here, so the number of them is what counts.
     let mut took = Vec::new();
