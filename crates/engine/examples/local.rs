@@ -33,8 +33,10 @@ fn main() {
     eprintln!("loaded in {:.2} s", t.elapsed().as_secs_f64());
     for f in &a[2..] {
         let w = std::fs::read(f).unwrap();
-        let rate = u32::from_le_bytes(w[24..28].try_into().unwrap());
-        let data = w.windows(4).position(|x| x == b"data").unwrap() + 8;
+        // A Mac's files have something else before the format.
+        let part = |name: &[u8]| w.windows(4).position(|x| x == name).unwrap() + 8;
+        let (format, data) = (part(b"fmt "), part(b"data"));
+        let rate = u32::from_le_bytes(w[format + 4..format + 8].try_into().unwrap());
         let heard: Vec<f32> = w[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
         let at = |i: usize| {
             let x = i as f64 * rate as f64 / 16000.0;
