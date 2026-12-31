@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.0] - 2026-12-31
+
+- Voice without a key, also with a ChatGPT sign-in: click the microphone, pick your language, and SkyShot can hear you once it's in. That's about 35 MB, where it used to be 483 MB, and it goes on while you do other things.
+- Speech on this computer now uses Telegram's TinyASR. In our tests it got more words right, and it takes far less of the processor.
+- It understands 89 languages and dialects, each a download of its own under Voice in Settings. Whoever had the old, bigger download picks a language once; the old one is cleared away.
+- It listens for the names of your apps and of well-known services, so those come out right more often.
+- Dropdowns look like the rest of SkyShot, and rows in a list no longer touch.
+
 ## [3.3.0] - 2026-12-30
 
 - You can see it work: SkyShot's cursor flies out of the logo to each thing it clicks, and goes back when it's done or when you take the mouse.

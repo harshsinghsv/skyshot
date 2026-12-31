@@ -149,7 +149,7 @@ fn heard(app: &AppHandle, c: &Cursor, e: &Event) {
 fn main() {
     win::dpi_aware();
     let config = json!({"provider": "nvidia", "models": {"nvidia": "scripted"}, "bases": {}, "effort": "instant", "vision": true, "ask_first": true, "voice_replies": false, "name_only": false, "stt_provider": "", "stt_model": "", "theme": "light"});
-    let snapshot = json!({"config": config, "presets": [{"id": "nvidia", "name": "NVIDIA", "base": "", "key_url": "", "local": false, "sign_in": false, "stt": ""}], "tested": {}, "connected": {"nvidia": true}, "hotkey": "", "key_store": "", "version": "", "running": false, "voice": false, "voice_by": "", "account": "", "speech_here": false, "speech_size": 0, "unfinished": null});
+    let snapshot = json!({"config": config, "presets": [{"id": "nvidia", "name": "NVIDIA", "base": "", "key_url": "", "local": false, "sign_in": false, "stt": ""}], "tested": {}, "connected": {"nvidia": true}, "hotkey": "", "key_store": "", "version": "", "running": false, "voice": false, "voice_by": "", "account": "", "languages": [], "unfinished": null});
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "linux")]

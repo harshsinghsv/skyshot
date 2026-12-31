@@ -47,6 +47,29 @@ pub fn load_index() {
     }
 }
 
+/// Services people talk about that need not be installed, for speech recognition.
+const KNOWN: &[&str] = &[
+    "Spotify", "Slack", "Zoom", "Notion", "Jira", "Trello", "Asana", "Linear", "Teams", "Outlook", "Excel", "PowerPoint", "OneDrive", "Dropbox",
+    "Photoshop", "Illustrator", "Premiere Pro", "Canva", "Figma", "Blender", "Obsidian", "Evernote", "Visual Studio Code", "Cursor", "GitLab",
+    "Docker", "Kubernetes", "Postman", "Telegram", "Discord", "Signal", "Messenger", "Pinterest", "Snapchat", "TikTok", "Twitch", "Steam", "Hulu",
+    "Shopify", "PayPal", "Uber", "Airbnb", "Booking", "eBay", "Etsy", "Flipkart", "Zomato", "Swiggy", "Zerodha", "Paytm", "PhonePe", "Hotstar",
+    "Perplexity", "Copilot", "Notepad", "Substack", "Medium", "Quora", "Duolingo", "Coursera",
+];
+
+/// Names a user may well say, the likeliest first: well-known sites and services, then what's installed.
+pub fn names() -> Vec<String> {
+    let odd = |n: &str| n.len() < 4 || n.split(' ').count() > 3 || n.contains(['(', '.', '/']) || ["uninstall", "help", "read", "settings", "tool", "management", "manual", "utility", "driver"].iter().any(|w| n.contains(w));
+    let sites = SITES.iter().map(|(n, _)| n.to_string()).chain(KNOWN.iter().map(|n| n.to_string()));
+    let apps = index().read().iter().map(|(n, _)| n.clone()).filter(|n| !odd(n)).collect::<Vec<_>>();
+    let mut all: Vec<String> = Vec::new();
+    for n in sites.filter(|n| n.len() > 3).chain(apps) {
+        if !all.iter().any(|a| a.eq_ignore_ascii_case(&n)) {
+            all.push(n);
+        }
+    }
+    all
+}
+
 fn tidy(name: &str) -> String {
     let n = name.trim().trim_matches('"').to_lowercase();
     let n = n.strip_prefix("my ").or(n.strip_prefix("the ")).unwrap_or(&n);

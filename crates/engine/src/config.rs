@@ -28,6 +28,8 @@ pub struct Config {
     /// Empty = pick automatically from the keys on file.
     pub stt_provider: String,
     pub stt_model: String,
+    /// The language to listen for when speech is worked out on this computer.
+    pub speech_lang: String,
     /// "system", "dark" or "light"
     pub theme: String,
 }
@@ -45,6 +47,7 @@ impl Default for Config {
             name_only: false,
             stt_provider: String::new(),
             stt_model: String::new(),
+            speech_lang: "en".into(),
             theme: "light".into(),
         }
     }
@@ -206,7 +209,7 @@ impl Config {
     /// Whether speech is worked out on this computer. It is as soon as that has been downloaded,
     /// unless the user picked a service.
     pub fn hears_here(&self) -> bool {
-        (self.stt_provider.is_empty() || self.stt_provider == crate::local::ID) && crate::local::installed()
+        (self.stt_provider.is_empty() || self.stt_provider == crate::local::ID) && crate::local::installed(&self.speech_lang)
     }
 
     /// Speech services that can be used right now, best first. Picking one in Settings leaves
@@ -223,7 +226,7 @@ impl Config {
         ids.extend(["groq", "openai", "google", "mistral", "nvidia"].iter().filter(|i| **i != self.provider));
         let all: Vec<Model> = ids.iter().filter(|i| able(i)).filter_map(|i| self.speaker(i).ok()).collect();
         if all.is_empty() {
-            bail!("Voice needs a key from a service that understands speech. Add one under Voice in Settings.");
+            bail!("Voice isn't set up yet. Download speech for this computer, or add a key, under Voice in Settings.");
         }
         Ok(all)
     }

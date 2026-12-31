@@ -134,7 +134,10 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .ask-in { width: 340px; padding: 15px 12px 12px; }
 .ask-in p { min-height: 32px; padding: 0 6px 0 45px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; user-select: text; }
 .ask-in p small { display: block; margin-top: 4px; color: var(--dim); font-size: 13px; }
-.ask-in div { display: flex; gap: 8px; margin-top: 14px; }
+.link { display: inline; padding: 0; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.link:hover { color: var(--text); }
+.ask-in > div { display: flex; gap: 8px; margin-top: 14px; }
+.ask-in > .select { display: grid; gap: 0; margin: 11px 6px 0 45px; }
 .ask-in .btn { flex: 1; justify-content: center; }
 
 .reply { margin-top: -4px; padding: 0 20px 16px 57px; max-height: 190px; overflow: auto; overflow-wrap: anywhere; font-size: 14px; user-select: text; }
@@ -168,11 +171,26 @@ article li.bad { color: var(--bad); }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip:hover, .chip[aria-expanded="true"] { background: var(--line); }
 .menu { order: 9; width: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--edge); display: grid; gap: 8px; }
-.menu > input, .provider-body input, .row input, select { height: 34px; padding: 0 11px; border-radius: 10px; background: var(--raise); border: 1px solid var(--line); min-width: 0; user-select: text; }
+.menu > input, .provider-body input, .row input { height: 34px; padding: 0 11px; border-radius: 10px; background: var(--raise); border: 1px solid var(--line); min-width: 0; user-select: text; }
 .menu input:focus-visible { outline-width: 1px; outline-offset: 0; }
-.menu-list { max-height: 176px; overflow-y: auto; }
+.menu-list { max-height: 184px; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; }
 .menu-list button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; font-size: 13px; overflow-wrap: anywhere; }
-.menu-list button:hover, .menu-list button.on { background: var(--press); }
+.menu-list button > span:first-child { min-width: 0; }
+.menu-list button small { margin-left: 7px; color: var(--dim); font-size: 12.5px; }
+.menu-list button:hover { background: color-mix(in srgb, var(--press) 55%, transparent); }
+.menu-list button.on { background: var(--press); }
+.menu-list svg, .select svg { flex: none; }
+
+/* a dropdown that opens in place */
+.select { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--raise); border: 1px solid var(--line); border-radius: 11px; }
+.select > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 11px; border-radius: 10px; text-align: left; }
+.select > button:hover { background: color-mix(in srgb, var(--press) 55%, transparent); }
+.select > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select > button small { margin-left: 7px; color: var(--dim); font-size: 12.5px; }
+.select > button svg { color: var(--dim); transition: transform .15s; }
+.select.open > button svg { transform: rotate(180deg); }
+.select > input { height: 32px; margin: 4px 5px 0; padding: 0 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--edge); min-width: 0; user-select: text; }
+.select .menu-list { margin: 5px; border-radius: 8px; }
 .choice { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--bg); border-radius: 11px; }
 .choice button { padding: 5px 11px; border-radius: 8px; color: var(--dim); font-size: 13px; }
 .choice button.on { background: var(--raise); color: var(--text); box-shadow: 0 1px 4px var(--shadow); }
@@ -183,7 +201,7 @@ article li.bad { color: var(--bad); }
 .card .row { padding: 11px 13px; }
 .card div.row { flex-wrap: wrap; }
 .card div.row .row-text { flex: 1 1 100%; }
-.card div.row > select, .card div.row > input { width: 100%; }
+.card div.row > .select, .card div.row > input { width: 100%; }
 .card div.row > .choice { flex: 1; }
 .card .choice button { flex: 1; text-align: center; }
 .card button.row:hover, .provider.open { background: color-mix(in srgb, var(--sky) 3%, transparent); border-radius: 14px; }
@@ -197,6 +215,11 @@ article li.bad { color: var(--bad); }
 .tag.ok { color: var(--sky); }
 .provider svg { color: var(--dim); transition: transform 0.15s; }
 .provider.open > .row svg { transform: rotate(180deg); }
+.speech { padding-bottom: 8px; }
+.speech div.row { padding: 11px 0 0; border: 0; flex-wrap: nowrap; }
+.speech div.row .row-text { flex: 1; }
+.speech small.bad { color: var(--bad); }
+.speech .menu-list { margin: 0 -6px; }
 .provider-body { padding: 0 13px 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .card > .voice-key { border-top: 0; }
 .provider-actions { display: flex; flex-wrap: wrap; gap: 6px; }

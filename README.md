@@ -117,7 +117,7 @@ Simple commands such as "open Notepad", "go to youtube" or "undo that" don't use
 
 **Voice.** Click the sound wave and talk. SkyShot works out which sentences are meant for it and ignores other talk in the room, though not perfectly. A yes to an approval needs its name: "SkyShot, yes". In a noisy room, turn on **Only listen for "SkyShot"** in Settings, and it acts only on what starts with its name.
 
-A small neural network on your computer tells voices from noise, and only voices are sent on, including those of people nearby. The words then go to the model you chose, which decides whether they were meant for SkyShot, unless you turned on **Only listen for "SkyShot"**. Turning speech into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same. You can also have speech heard on your computer, with an optional 483 MB download. An online service gets names right more often.
+A small neural network on your computer tells voices from noise, and only voices are sent on, including those of people nearby. The words then go to the model you chose, which decides whether they were meant for SkyShot, unless you turned on **Only listen for "SkyShot"**. Turning speech into text uses an NVIDIA, Groq, OpenAI, Gemini or Mistral key, or your own local server. It can be a different key from the one your model uses: add it under **Voice** in Settings and your model stays the same. Or have speech heard on your computer, free and without a key: click the sound wave, pick one of 89 languages and dialects, and it's ready after a download of about 35 MB. An online service may get names right more often.
 
 ## Models
 
@@ -252,4 +252,4 @@ To add a provider, add an entry to `PRESETS` in [`provider.rs`](crates/engine/sr
 
 [MIT](LICENSE)
 
-The optional speech download isn't part of SkyShot. It is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) with an NVIDIA Nemotron speech model (OpenMDW 1.1).
+Speech on your computer is worked out by Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) (Apache 2.0). A copy of its code, with small changes, is in `crates/tinyasr`. Its language downloads aren't part of SkyShot.

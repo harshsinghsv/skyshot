@@ -70,18 +70,23 @@ jobs:
           r=0; target/release/examples/e2e || r=$?
           swift crates/engine/examples/target.swift & sleep 8; target/release/examples/bench; kill %1; exit $r
 
-      # Half a gigabyte, so only when a commit asks for it.
+      # Downloads English as a user would, and listens to a computer voice.
       - name: Hear speech on the computer itself
-        if: contains(github.event.head_commit.message, '[speech]') && runner.os != 'Windows' && !cancelled()
-        timeout-minutes: 8
+        if: runner.os != 'Windows' && !cancelled()
+        timeout-minutes: 5
         env:
           SKYSHOT_CONFIG_DIR: /tmp/speech-test
         run: |
-          target/release/examples/local get
-          d=/tmp/speech-test/speech
-          target/release/examples/local $(ls -d $d/*shared*) $(ls -d $d/*nemotron*) $(find $d -name de.wav) $(find $d -name fr.wav) | tee heard.txt
-          grep -qi "wurst hat zwei" heard.txt
-          grep -qi "votre pays peut faire pour vous" heard.txt
+          say="Create a new folder called invoices, and open the calculator."
+          if [ "$RUNNER_OS" = macOS ]; then
+            say -o said.wav --data-format=LEI16@16000 "$say"
+          else
+            sudo apt-get install -y espeak-ng && espeak-ng -v en-us -s 140 -w said.wav "$say"
+          fi
+          target/release/examples/local get en
+          target/release/examples/local en /tmp/speech-test/speech/en-es-it-pt.tzf said.wav | tee heard.txt
+          grep -qi "new folder called invoices" heard.txt
+          grep -qi "open the calculator" heard.txt
 
       # Thirty rows, most of them further down the page: every one has to be read and counted.
       - name: Read a long table on macOS

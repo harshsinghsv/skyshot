@@ -2686,10 +2686,14 @@ impl Engine {
     fn listen_here(&self) {
         let (tx, rx) = std::sync::mpsc::channel::<Bit>();
         *self.0.live.lock() = Some(tx);
-        let weak = Arc::downgrade(&self.0);
+        let (weak, lang) = (Arc::downgrade(&self.0), self.config().speech_lang);
         std::thread::spawn(move || {
-            let model = match crate::local::load() {
-                Ok(m) => m,
+            let model = match crate::local::load(&lang) {
+                Ok(mut m) => {
+                    // The list may still be on its way when SkyShot has only just started.
+                    m.expect(&std::iter::once("SkyShot".to_string()).chain(crate::apps::names()).collect::<Vec<_>>());
+                    m
+                }
                 Err(e) => {
                     if let Some(i) = weak.upgrade() {
                         let me = Engine(i);
@@ -2706,15 +2710,14 @@ impl Engine {
             for bit in rx {
                 match bit {
                     Bit::Begin => {
-                        // It misses a word that comes out of nowhere.
-                        let mut fresh = model.ear();
-                        fresh.hear(&[0.0; 4800]);
-                        ear = Some(fresh);
+                        ear = Some(model.ear());
                         last.clear();
                     }
                     Bit::Sound(s) => {
                         let Some(ear) = ear.as_mut() else { continue };
-                        ear.hear(&s);
+                        if !ear.hear(&s) {
+                            continue;
+                        }
                         let now = ear.words();
                         if now != last {
                             last = now;
@@ -2723,15 +2726,10 @@ impl Engine {
                         }
                     }
                     Bit::All(tx) => {
-                        // A little quiet brings out the last word.
-                        let words = ear.take().map(|mut e| {
-                            e.hear(&[0.0; 4800]);
-                            e.words()
-                        });
-                        let _ = tx.send(words.unwrap_or_default());
+                        let _ = tx.send(ear.take().map(|e| e.sure()).unwrap_or_default());
                     }
                     Bit::Words(tx) => {
-                        let _ = tx.send(ear.as_ref().map(|e| e.words()).unwrap_or_default());
+                        let _ = tx.send(ear.as_ref().map(|e| e.sure()).unwrap_or_default());
                     }
                 }
             }
