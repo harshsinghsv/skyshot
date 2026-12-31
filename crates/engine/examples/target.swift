@@ -54,8 +54,13 @@ class Presser: NSObject {
             status.stringValue = "Status: \(b.title) \(name.stringValue)"
             window.title = "SkyShot Test Target - \(b.title)"
         } else {
-            // It gets another name a moment later, which can be read but not seen.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { b.setAccessibilityLabel("Late sign") }
+            // It brings up a button a moment later that can be read but not seen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                let sign = NSButton(title: "Late sign", target: nil, action: nil)
+                sign.isTransparent = true
+                sign.frame = NSRect(x: 440, y: 66, width: 120, height: 32)
+                view.addSubview(sign)
+            }
         }
     }
 }
