@@ -1,0 +1,14 @@
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A lightweight speech recognition library. A copy of github.com/dkaraush/tinyasr, see README.md"
+repository = "https://github.com/dkaraush/tinyasr"
+publish = false
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
